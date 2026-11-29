@@ -79,7 +79,7 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
             source::no_profile(cli, "auth reset")?;
             // A config that cannot be read does not block the vault's wipe;
             // the run then fails, naming the Chrome profiles it could not list.
-            let profiles: Option<Vec<ProfileName>> = ctx.config().ok().map(|cfg| {
+            let profiles: Result<Vec<ProfileName>, CliError> = ctx.config().map(|cfg| {
                 cfg.profiles
                     .list()
                     .profiles
@@ -88,7 +88,9 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
                     .collect()
             });
             crate::auth::reset(
-                profiles.as_deref(),
+                profiles
+                    .as_deref()
+                    .map_err(|e| CliError::Other(e.message().to_string())),
                 *force,
                 cli.common.interactive(),
                 ctx.json(),

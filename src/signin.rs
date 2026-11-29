@@ -11,7 +11,7 @@
 //! site, and for the tests' loopback site a stand-in that asks the mock for
 //! the cookies a browser would have been given.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pk_cli_config::profile::ProfileName;
 use pk_cli_core::{CliError, Reason};
@@ -111,10 +111,7 @@ impl SignIn for Browser {
         // before those reads.
         let checked: std::sync::Arc<std::sync::Mutex<Option<Jar>>> = Default::default();
         let slot = checked.clone();
-        // When the site last answered signed out: the next check waits
-        // SIGNED_OUT_PAUSE, so a session the site refuses is not asked about
-        // at every poll.
-        let refused: std::sync::Mutex<Option<std::time::Instant>> = Default::default();
+        let pacer = std::sync::Mutex::new(Pacer::default());
         let check = Capture::new("Walgreens", host)
             .cookie_jar(COOKIE_DOMAIN)
             .with_user_agent()
@@ -123,14 +120,12 @@ impl SignIn for Browser {
                 if !jar.contains(SIGNED_IN_COOKIE) {
                     return Confirm::NotYet(format!("no `{SIGNED_IN_COOKIE}` cookie yet"));
                 }
-                if let Some(at) = refused.lock().ok().and_then(|r| *r) {
-                    if at.elapsed() < SIGNED_OUT_PAUSE {
-                        return Confirm::NotYet("the site answered signed out; checking again shortly".into());
-                    }
+                if let Some(reason) = pacer.lock().ok().and_then(|p| p.held(Instant::now())) {
+                    return Confirm::NotYet(reason);
                 }
                 let p = crate::wag::probe(&endpoints, &mut jar, c.user_agent());
-                if let Ok(mut r) = refused.lock() {
-                    *r = matches!(p, crate::wag::Probe::SignedOut(_)).then(std::time::Instant::now);
+                if let Ok(mut pc) = pacer.lock() {
+                    pc.record(&p, Instant::now());
                 }
                 if matches!(p, crate::wag::Probe::SignedIn) {
                     if let Ok(mut s) = slot.lock() {
@@ -188,6 +183,33 @@ fn from_browser(e: pk_cli_browser::BrowserError, profile: &ProfileName, quiet: b
 /// checks again: about 20 checks in the default 600 seconds, not one per
 /// 3-second poll.
 pub const SIGNED_OUT_PAUSE: Duration = Duration::from_secs(30);
+
+/// Holds the capture's check back for [`SIGNED_OUT_PAUSE`] after the site
+/// answers signed out, so a session it refuses is not asked about at every
+/// poll. While held, the check answers the site's last reason, which is
+/// what a timeout reports.
+#[derive(Default)]
+pub struct Pacer {
+    signed_out: Option<(Instant, String)>,
+}
+
+impl Pacer {
+    /// The last signed-out reason, while the pause lasts; `None` when a
+    /// check may go to the site.
+    pub fn held(&self, now: Instant) -> Option<String> {
+        let (at, reason) = self.signed_out.as_ref()?;
+        (now.duration_since(*at) < SIGNED_OUT_PAUSE).then(|| reason.clone())
+    }
+
+    /// What a check found: a signed-out answer starts the pause; any other
+    /// ends it.
+    pub fn record(&mut self, p: &crate::wag::Probe, now: Instant) {
+        self.signed_out = match p {
+            crate::wag::Probe::SignedOut(reason) => Some((now, reason.clone())),
+            _ => None,
+        };
+    }
+}
 
 /// The exit code of a sign-in the owner interrupted with Ctrl-C.
 pub const INTERRUPTED: i32 = 130;
@@ -272,6 +294,28 @@ mod tests {
             from_browser(BrowserError::ProfileInUse("busy".into()), &home(), true).exit_code(),
             1
         );
+    }
+
+    #[test]
+    fn a_signed_out_answer_holds_the_next_check_back() {
+        let t0 = Instant::now();
+        let mut p = Pacer::default();
+        assert_eq!(p.held(t0), None, "the first check goes");
+        p.record(&Probe::SignedOut("the account page answered 401".into()), t0);
+        let within = t0 + SIGNED_OUT_PAUSE - Duration::from_secs(1);
+        assert_eq!(p.held(within).as_deref(), Some("the account page answered 401"));
+        assert_eq!(p.held(t0 + SIGNED_OUT_PAUSE), None, "it goes again after the pause");
+        for other in [
+            Probe::SignedIn,
+            Probe::Inconclusive {
+                reason: "429".into(),
+                retry_after: None,
+            },
+        ] {
+            p.record(&Probe::SignedOut("401".into()), t0);
+            p.record(&other, t0);
+            assert_eq!(p.held(t0), None);
+        }
     }
 
     #[test]

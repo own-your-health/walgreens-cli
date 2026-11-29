@@ -201,11 +201,11 @@ pub fn forget_profile(profile: &ProfileName) -> Result<bool, CliError> {
 
 /// `auth reset`: every stored session, the vault's key, and the kept Chrome
 /// profile of every configured profile, each of which holds a session too.
-/// `profiles` is `None` when the config could not be read to list them: the
+/// `profiles` is the config's error when it could not be read to list them: the
 /// vault is still cleared, and the run then fails saying the Chrome
 /// profiles are still on disk. A partial reset prints only its error.
 pub fn reset(
-    profiles: Option<&[ProfileName]>,
+    profiles: Result<&[ProfileName], CliError>,
     force: bool,
     interactive: bool,
     json: bool,
@@ -217,14 +217,18 @@ pub fn reset(
         "Remove every stored session, the vault's key from the keychain, and every kept Chrome profile?",
     )?;
     let removed = LoginStore::open()?.clear()?;
-    let Some(profiles) = profiles else {
-        return Err(CliError::Other(format!(
-            "removed {removed} stored session(s) and the vault's key, but the config could not be read, so no kept \
-             Chrome profile was removed; they are still on disk with their session cookies"
+    let profiles = match profiles {
+        Ok(p) => p,
+        Err(e) => {
+            return Err(CliError::Other(format!(
+            "removed {removed} stored session(s) and the vault's key, but the config could not be read ({}), so no \
+             kept Chrome profile was removed; they are still on disk with their session cookies",
+            e.message()
         ))
-        .with_remedy(format!(
-            "repair or restore the config (`{BIN} config path`), then run `{BIN} auth reset` again"
-        )));
+            .with_remedy(format!(
+                "repair or restore the config (`{BIN} config path`), then run `{BIN} auth reset` again"
+            )))
+        }
     };
     let mut browsers = 0;
     let mut left = Vec::new();
