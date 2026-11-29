@@ -41,9 +41,12 @@ v0.40.0):
    profile that is still signed in no new sign-in cookie would appear. Only
    a 401 or a redirect to the sign-in page goes on. An answer that says
    nothing (a 429, a 5xx, the edge's 403 page, a 200 without the CSRF token
-   or the `profileId`) exits 5 with no window. Cookies the check's answers
-   set are kept. To sign in again while a session works (another account, say),
-   `auth logout` first.
+   or the `profileId`) exits 5 with no window, and so does any other
+   status. If that keeps happening, `walgreens auth logout --profile <NAME>`
+   removes the stored session, and `auth login` then opens the window. When
+   the check finds the session signed in, the cookies its answers set are
+   kept; otherwise the stored entry is left as it was. To sign in again
+   while a session works (another account, say), `auth logout` first.
 2. Once per Chrome profile, the profile is set to continue where it left
    off (`session.restore_on_startup = 1`), so the session-only cookies
    survive a restart. Chrome runs for that with a debugging port, on
@@ -59,7 +62,7 @@ v0.40.0):
 5. Chrome reopens with a debugging port and no URL, on the restored
    session. The capture takes the `walgreens.com` cookie jar and Chrome's
    User-Agent once `/account/userInfo`, with the account page's CSRF token,
-   answers 200 with a `profileId`. A 401 or a redirect waits; an answer
+   answers 200 with a `profileId`, with the cookies those two answers set. A 401 or a redirect waits; an answer
    that says nothing backs off and asks again. Then Chrome closes.
 6. The cookies and the User-Agent go into the vault.
 

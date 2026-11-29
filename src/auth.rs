@@ -65,9 +65,17 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
                 return Err(CliError::Upstream(format!(
                     "could not tell whether the stored session still works: {reason}"
                 ))
-                .with_remedy("try again in a few minutes; no window was opened"));
+                .with_remedy(format!(
+                    "no window was opened; try again in a few minutes. If it keeps happening, `{BIN} auth logout \
+                     --profile {profile}` removes the stored session, and `auth login` then opens the window"
+                )));
             }
-            crate::wag::Probe::Failed(e) => return Err(e),
+            crate::wag::Probe::Failed(e) => {
+                return Err(e.with_remedy(format!(
+                    "no window was opened. If it keeps happening, `{BIN} auth logout --profile {profile}` removes \
+                     the stored session, and `auth login` then opens the window"
+                )))
+            }
         }
     }
     let signed = crate::signin::for_endpoints(&endpoints).sign_in(profile, Duration::from_secs(cmd.timeout), quiet)?;
@@ -207,9 +215,17 @@ pub fn reset(
     )?;
     let removed = LoginStore::open()?.clear()?;
     let mut browsers = 0;
+    let mut left = Vec::new();
     for p in profiles {
-        if crate::signin::forget_browser_profile(p)? {
-            browsers += 1;
+        match crate::signin::forget_browser_profile(p) {
+            Ok(true) => browsers += 1,
+            Ok(false) => {}
+            Err(e) => {
+                if !quiet {
+                    eprintln!("warning: profile `{p}`: {}", e.message());
+                }
+                left.push(p.to_string());
+            }
         }
     }
     if json {
@@ -217,9 +233,17 @@ pub fn reset(
             "schema": "auth-reset/v1",
             "removed": removed,
             "browser_profiles_removed": browsers,
+            "browser_profiles_left": left,
         }));
     } else if !quiet {
         eprintln!("removed {removed} stored session(s), the vault's key and {browsers} Chrome profile(s)");
+    }
+    if !left.is_empty() {
+        return Err(CliError::Other(format!(
+            "the stored sessions and the vault's key are removed, but the Chrome profile of {} is still on disk",
+            left.join(", ")
+        ))
+        .with_remedy(format!("quit its Chrome and run `{BIN} auth reset` again")));
     }
     Ok(())
 }

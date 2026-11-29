@@ -106,6 +106,11 @@ impl SignIn for Browser {
             .login_hint(format!("{BIN} auth login --profile {profile}"))
             .sign_in_without_port(SignInWait::new(COOKIE_DOMAIN, SIGNED_IN_COOKIE));
         let host = HostRule::domain(COOKIE_DOMAIN).map_err(CliError::from)?;
+        // The jar the check found signed in, with the cookies its answers
+        // set: what the vault keeps, rather than the browser's copy from
+        // before those reads.
+        let checked: std::sync::Arc<std::sync::Mutex<Option<Jar>>> = Default::default();
+        let slot = checked.clone();
         let check = Capture::new("Walgreens", host)
             .cookie_jar(COOKIE_DOMAIN)
             .with_user_agent()
@@ -114,10 +119,23 @@ impl SignIn for Browser {
                 if !jar.contains(SIGNED_IN_COOKIE) {
                     return Confirm::NotYet(format!("no `{SIGNED_IN_COOKIE}` cookie yet"));
                 }
-                to_confirm(crate::wag::probe(&endpoints, &mut jar, c.user_agent()))
+                let p = crate::wag::probe(&endpoints, &mut jar, c.user_agent());
+                if matches!(p, crate::wag::Probe::SignedIn) {
+                    if let Ok(mut s) = slot.lock() {
+                        *s = Some(jar);
+                    }
+                }
+                to_confirm(p)
             });
         match capture(launch, &check, timeout) {
-            Ok(c) => confirm(jar_of(&c), c.user_agent().map(str::to_string)),
+            Ok(c) => {
+                let jar = checked
+                    .lock()
+                    .ok()
+                    .and_then(|mut s| s.take())
+                    .unwrap_or_else(|| jar_of(&c));
+                confirm(jar, c.user_agent().map(str::to_string))
+            }
             Err(e) => Err(from_browser(e, profile, quiet)),
         }
     }

@@ -134,7 +134,8 @@ fn a_working_session_is_kept_and_an_ended_one_is_replaced() {
 
 #[test]
 fn a_check_that_says_nothing_opens_no_window() {
-    for status in [None, Some(429), Some(503)] {
+    // None is the edge's 403 page; a 200 is one without a profileId.
+    for status in [None, Some(429), Some(503), Some(200), Some(400)] {
         let w = World::signed_in();
         match status {
             None => w.mock.block(),

@@ -77,14 +77,24 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
     match &cli.command {
         Command::Auth(AuthCmd::Reset { force }) => {
             source::no_profile(cli, "auth reset")?;
-            let profiles: Vec<ProfileName> = ctx
-                .config()?
-                .profiles
-                .list()
-                .profiles
-                .iter()
-                .filter_map(|p| ProfileName::parse(&p.name).ok())
-                .collect();
+            // A config that cannot be read does not block the vault's wipe:
+            // only the Chrome profiles go unlisted.
+            let profiles: Vec<ProfileName> = match ctx.config() {
+                Ok(cfg) => cfg
+                    .profiles
+                    .list()
+                    .profiles
+                    .iter()
+                    .filter_map(|p| ProfileName::parse(&p.name).ok())
+                    .collect(),
+                Err(e) => {
+                    ctx.note(&format!(
+                        "warning: {}; the kept Chrome profiles are not removed",
+                        e.message()
+                    ));
+                    Vec::new()
+                }
+            };
             crate::auth::reset(&profiles, *force, cli.common.interactive(), ctx.json(), ctx.quiet())
         }
         Command::Auth(cmd) => {
