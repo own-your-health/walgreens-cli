@@ -1599,7 +1599,7 @@ dependencies = [
 [[package]]
 name = "pk-med-fhir"
 version = "0.6.14"
-source = "git+https://github.com/own-your-health/medical-common?rev=8178da4cfc230ae972c9aa5988bea41b87a95820#8178da4cfc230ae972c9aa5988bea41b87a95820"
+source = "git+https://github.com/own-your-health/medical-common?tag=v0.6.14#8178da4cfc230ae972c9aa5988bea41b87a95820"
 dependencies = [
  "base64 0.22.1",
  "pk-cli-core",
@@ -1611,7 +1611,7 @@ dependencies = [
 [[package]]
 name = "pk-med-records"
 version = "0.6.14"
-source = "git+https://github.com/own-your-health/medical-common?rev=8178da4cfc230ae972c9aa5988bea41b87a95820#8178da4cfc230ae972c9aa5988bea41b87a95820"
+source = "git+https://github.com/own-your-health/medical-common?tag=v0.6.14#8178da4cfc230ae972c9aa5988bea41b87a95820"
 dependencies = [
  "pk-cli-core",
  "pk-med-fhir",
