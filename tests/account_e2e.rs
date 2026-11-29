@@ -133,6 +133,35 @@ fn a_working_session_is_kept_and_an_ended_one_is_replaced() {
 }
 
 #[test]
+fn a_check_that_says_nothing_opens_no_window() {
+    for status in [None, Some(429), Some(503)] {
+        let w = World::signed_in();
+        match status {
+            None => w.mock.block(),
+            Some(s) => w.mock.answer_user_info(s),
+        }
+        let out = w
+            .cmd()
+            .args(["auth", "login", "--profile", "home", "--json"])
+            .assert()
+            .code(5);
+        let e: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert!(e["error"]["remedy"].as_str().unwrap().contains("no window"), "{e}");
+        assert_eq!(w.mock.sign_ins(), 1, "{status:?}: no second sign-in");
+    }
+}
+
+#[test]
+fn a_kept_session_keeps_the_cookies_its_check_got() {
+    let w = World::signed_in();
+    w.json(&["auth", "login"]);
+    w.mock.end_session();
+    // The check's userInfo rotated bm_sv; the stored jar has the new one.
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    assert!(w.mock.last_cookie().contains("bm_sv=example-bm-2"));
+}
+
+#[test]
 fn reads_carry_the_session_and_keep_what_the_site_sets() {
     let w = World::signed_in();
     let p = w.json(&["patients", "list"]);

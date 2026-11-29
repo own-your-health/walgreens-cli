@@ -40,10 +40,15 @@ v0.40.0):
    200 with a `profileId` keeps them: no window opens, since in a Chrome
    profile that is still signed in no new sign-in cookie would appear. Only
    a 401 or a redirect to the sign-in page goes on. An answer that says
-   nothing (a 429, a 5xx, the edge's 403 page) exits 5.
+   nothing (a 429, a 5xx, the edge's 403 page, a 200 without the CSRF token
+   or the `profileId`) exits 5 with no window. Cookies the check's answers
+   set are kept. To sign in again while a session works (another account, say),
+   `auth logout` first.
 2. Once per Chrome profile, the profile is set to continue where it left
-   off (`session.restore_on_startup = 1`, through Chrome's own settings
-   page), so the session-only cookies survive a restart.
+   off (`session.restore_on_startup = 1`), so the session-only cookies
+   survive a restart. Chrome runs for that with a debugging port, on
+   `about:blank` and its own settings page alone, and closes before the
+   sign-in window opens.
 3. Chrome opens on `/login.jsp` in the profile walgreens keeps for the
    login, `~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`,
    with no debugging port and no automation flags. The person signs in.
@@ -58,15 +63,21 @@ v0.40.0):
    that says nothing backs off and asks again. Then Chrome closes.
 6. The cookies and the User-Agent go into the vault.
 
-A sign-in that does not finish within `--timeout` (600 seconds), or a
-window closed before it, exits 3: run `walgreens auth login` again and sign
-in in the window. Ctrl-C stores nothing and exits with code 130. A Chrome still
-running in the profile, or one that would not quit or recorded a crash,
-exits 1 with the crate's message. `--fresh-profile` does not exist here:
+`--timeout` (600 seconds by default) bounds the sign-in window, and then,
+separately, the capture on the restored session, so one `auth login` can
+wait up to twice it. Running out, or closing the window, exits 3: run
+`walgreens auth login --profile <NAME>` again and sign in in the window. If
+the window showed the person already signed in, the kept profile is signed
+in while the vault is not, and no newer `jwt` appears: `walgreens auth
+logout --profile <NAME>` first starts it over. A capture whose every check
+was inconclusive until the end exits 5. Ctrl-C stores nothing and exits
+with code 130. A Chrome still running in the profile, or one that would not
+quit or recorded a crash, exits 1 with the crate's message. `--fresh-profile` does not exist here:
 the hand-off needs the kept profile.
 
 The kept profile holds the session's cookies on disk, in Chrome's own
-encrypted store, until `auth logout` deletes it. Deleting it is also the
+encrypted store, until `auth logout` (or `profiles remove`, or `auth
+reset`) deletes it. Deleting it is also the
 only way to undo the continue-where-you-left-off setting.
 
 The browser-explore plugin's `browser-handoff` skill describes the

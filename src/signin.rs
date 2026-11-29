@@ -73,8 +73,15 @@ pub fn browser_profile_exists(profile: &ProfileName) -> bool {
 }
 
 /// What `auth login` tells the owner to do after a sign-in that did not
-/// finish.
-pub const AGAIN: &str = "run walgreens auth login again and sign in in the window";
+/// finish. A kept Chrome profile that is already signed in sets no newer
+/// `jwt`, so the window would wait for nothing: `auth logout` starts it
+/// over.
+pub fn again(profile: &ProfileName) -> String {
+    format!(
+        "run `{BIN} auth login --profile {profile}` again and sign in in the window; if the window showed you \
+         already signed in, run `{BIN} auth logout --profile {profile}` first"
+    )
+}
 
 /// The hand-off in Chrome (`pk_cli_browser`'s `sign_in_without_port`):
 ///
@@ -89,7 +96,7 @@ struct Browser;
 
 impl SignIn for Browser {
     fn sign_in(&self, profile: &ProfileName, timeout: Duration, quiet: bool) -> Result<Signed, CliError> {
-        use pk_cli_browser::{capture, BrowserError, Capture, Confirm, HostRule, Launch, SignInWait};
+        use pk_cli_browser::{capture, Capture, Confirm, HostRule, Launch, SignInWait};
 
         let endpoints = Endpoints::production();
         let launch = Launch::new(BIN)
@@ -103,34 +110,52 @@ impl SignIn for Browser {
             .cookie_jar(COOKIE_DOMAIN)
             .with_user_agent()
             .confirm(move |c| {
-                let jar = jar_of(c);
+                let mut jar = jar_of(c);
                 if !jar.contains(SIGNED_IN_COOKIE) {
                     return Confirm::NotYet(format!("no `{SIGNED_IN_COOKIE}` cookie yet"));
                 }
-                match crate::wag::probe(&endpoints, &jar, c.user_agent()) {
-                    crate::wag::Probe::SignedIn => Confirm::Ready,
-                    crate::wag::Probe::SignedOut(reason) => Confirm::NotYet(reason),
-                    crate::wag::Probe::Inconclusive { reason, retry_after } => {
-                        Confirm::Undecided { reason, retry_after }
-                    }
-                    crate::wag::Probe::Failed(e) => Confirm::Fail(e),
-                }
+                to_confirm(crate::wag::probe(&endpoints, &mut jar, c.user_agent()))
             });
         match capture(launch, &check, timeout) {
             Ok(c) => confirm(jar_of(&c), c.user_agent().map(str::to_string)),
-            Err(BrowserError::TimedOut(m)) | Err(BrowserError::WindowClosed(m)) => {
-                Err(CliError::Auth(m).because(Reason::NoCredential).with_remedy(AGAIN))
-            }
-            Err(BrowserError::Canceled) => {
-                if !quiet {
-                    eprintln!("sign-in canceled; nothing was stored");
-                }
-                std::process::exit(130)
-            }
-            Err(e) => Err(e.into()),
+            Err(e) => Err(from_browser(e, profile, quiet)),
         }
     }
 }
+
+/// The session check, as the capture's confirm hook answers it.
+fn to_confirm(p: crate::wag::Probe) -> pk_cli_browser::Confirm {
+    use pk_cli_browser::Confirm;
+    match p {
+        crate::wag::Probe::SignedIn => Confirm::Ready,
+        crate::wag::Probe::SignedOut(reason) => Confirm::NotYet(reason),
+        crate::wag::Probe::Inconclusive { reason, retry_after } => Confirm::Undecided { reason, retry_after },
+        crate::wag::Probe::Failed(e) => Confirm::Fail(e),
+    }
+}
+
+/// A browser error as `auth login` ends with it. A timeout or a closed
+/// window is exit 3 with the way to try again; Ctrl-C ends the process
+/// with the family's interrupt code, 130, as pk-cli-browser's second Ctrl-C
+/// does; the rest keep the crate's own codes and messages.
+fn from_browser(e: pk_cli_browser::BrowserError, profile: &ProfileName, quiet: bool) -> CliError {
+    use pk_cli_browser::BrowserError;
+    match e {
+        BrowserError::TimedOut(m) | BrowserError::WindowClosed(m) => CliError::Auth(m)
+            .because(Reason::NoCredential)
+            .with_remedy(again(profile)),
+        BrowserError::Canceled => {
+            if !quiet {
+                eprintln!("sign-in canceled; nothing was stored");
+            }
+            std::process::exit(INTERRUPTED)
+        }
+        other => other.into(),
+    }
+}
+
+/// The exit code of a sign-in the owner interrupted with Ctrl-C.
+pub const INTERRUPTED: i32 = 130;
 
 /// The capture's walgreens.com cookies as a jar.
 fn jar_of(c: &pk_cli_browser::Captured) -> Jar {
@@ -163,4 +188,60 @@ pub fn confirm(jar: Jar, user_agent: Option<String>) -> Result<Signed, CliError>
         return Err(CliError::Auth("the browser holds no Walgreens sign-in".into()).because(Reason::NoCredential));
     }
     Ok(Signed { jar, user_agent })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wag::Probe;
+    use pk_cli_browser::{BrowserError, Confirm};
+
+    fn home() -> ProfileName {
+        ProfileName::parse("home").unwrap()
+    }
+
+    #[test]
+    fn the_session_check_maps_onto_the_capture() {
+        assert!(matches!(to_confirm(Probe::SignedIn), Confirm::Ready));
+        assert!(matches!(to_confirm(Probe::SignedOut("401".into())), Confirm::NotYet(_)));
+        assert!(matches!(
+            to_confirm(Probe::Inconclusive {
+                reason: "429".into(),
+                retry_after: None
+            }),
+            Confirm::Undecided { .. }
+        ));
+        assert!(matches!(
+            to_confirm(Probe::Failed(CliError::Upstream("418".into()))),
+            Confirm::Fail(_)
+        ));
+    }
+
+    #[test]
+    fn an_unfinished_sign_in_is_exit_3_and_says_how_to_try_again() {
+        for e in [
+            BrowserError::TimedOut("timed out".into()),
+            BrowserError::WindowClosed("closed".into()),
+        ] {
+            let e = from_browser(e, &home(), true);
+            assert_eq!(e.exit_code(), 3);
+            let remedy = e.remedy().unwrap();
+            assert!(remedy.contains("auth login --profile home"), "{remedy}");
+            assert!(remedy.contains("auth logout --profile home"), "{remedy}");
+        }
+        assert_eq!(
+            from_browser(BrowserError::Undecided("5xx".into()), &home(), true).exit_code(),
+            5
+        );
+        assert_eq!(
+            from_browser(BrowserError::ProfileInUse("busy".into()), &home(), true).exit_code(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_jar_without_the_sign_in_cookie_is_no_sign_in() {
+        assert_eq!(confirm(Jar::from_header("bm_sv=x"), None).err().unwrap().exit_code(), 3);
+        assert!(confirm(Jar::from_header("jwt=x"), None).is_ok());
+    }
 }

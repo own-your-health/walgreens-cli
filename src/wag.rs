@@ -168,78 +168,85 @@ pub enum Probe {
 }
 
 /// Check a jar as the site's pages would use it: the account page's CSRF
-/// token, then `POST /account/userInfo`. Reads no vault and keeps nothing.
-/// Reasons name statuses and paths, never a value.
-pub fn probe(endpoints: &Endpoints, jar: &crate::session::Jar, user_agent: Option<&str>) -> Probe {
+/// token, then `POST /account/userInfo`. Cookies the answers set go into
+/// `jar`, so the caller can keep them; nothing else is kept. Reasons name
+/// statuses and paths, never a value.
+pub fn probe(endpoints: &Endpoints, jar: &mut crate::session::Jar, user_agent: Option<&str>) -> Probe {
     let http = match Client::new(user_agent) {
         Ok(c) => c,
         Err(e) => return Probe::Failed(e),
     };
     let site = crate::http::SITE;
-    let cookie = jar.header();
-    let send = |req: Request<'_>, referer: &str| {
-        http.send(
-            req.header("Cookie", cookie.expose())
+    let send = |jar: &mut crate::session::Jar, req: Request<'_>, referer: &str| {
+        let a = http.send(
+            req.header("Cookie", jar.header().expose())
                 .header("Origin", site)
                 .header("Referer", format!("{site}{referer}")),
-        )
+        )?;
+        jar.absorb(&a.cookies);
+        Ok::<Answer, CliError>(a)
     };
-    let judge = |a: &Answer, what: &str| -> Option<Probe> {
-        if a.status == 401 || signed_out_redirect(a) {
-            let how = if a.status == 401 {
-                "401".to_string()
-            } else {
-                format!("{} to the sign-in page", a.status)
-            };
-            return Some(Probe::SignedOut(format!("{what} answered {how}")));
-        }
-        if let Some(i) = a.inconclusive() {
-            return Some(Probe::Inconclusive {
-                reason: format!("{what} answered {}", i.status),
-                retry_after: i.retry_after,
-            });
-        }
-        (!a.ok()).then(|| Probe::Failed(CliError::Upstream(format!("{what} answered {}", a.status))))
+    let unreachable = |e: CliError| Probe::Inconclusive {
+        reason: e.message().to_string(),
+        retry_after: None,
     };
     let page_url = format!("{}{ACCOUNT_PAGE}", endpoints.site);
-    let page = match send(Request::get(&page_url).header("Accept", "text/html"), "/") {
+    let page = match send(jar, Request::get(&page_url).header("Accept", "text/html"), "/") {
         Ok(a) => a,
-        Err(e) => {
-            return Probe::Inconclusive {
-                reason: e.message().to_string(),
-                retry_after: None,
-            }
-        }
+        Err(e) => return unreachable(e),
     };
     if let Some(p) = judge(&page, "the account page") {
         return p;
     }
+    // A 200 without the token is not a signed-out answer (that is a
+    // redirect): an interstitial or a changed page, which says nothing.
     let Some(token) = meta_content(&page.text(), "_csrf") else {
-        return Probe::SignedOut("the account page carries no CSRF token".into());
+        return Probe::Inconclusive {
+            reason: "the account page answered 200 without a CSRF token".into(),
+            retry_after: None,
+        };
     };
     let url = format!("{}/account/userInfo", endpoints.site);
     let mut req = Request::post(&url, "application/json", "{}")
         .header("Accept", "application/json")
         .header(CSRF_HEADER, token);
     if let Some(s) = jar.get("session_id") {
-        req = req.header("usersessionid", s.expose());
+        req = req.header("usersessionid", s.expose().to_string());
     }
-    let a = match send(req, ACCOUNT_PAGE) {
+    let a = match send(jar, req, ACCOUNT_PAGE) {
         Ok(a) => a,
-        Err(e) => {
-            return Probe::Inconclusive {
-                reason: e.message().to_string(),
-                retry_after: None,
-            }
-        }
+        Err(e) => return unreachable(e),
     };
     if let Some(p) = judge(&a, "the account's profile") {
         return p;
     }
     match serde_json::from_slice::<Value>(&a.body) {
         Ok(v) if crate::site::text(&v["profileId"]).is_some() => Probe::SignedIn,
-        _ => Probe::SignedOut("the account's profile answered no profileId".into()),
+        _ => Probe::Inconclusive {
+            reason: "the account's profile answered 200 without a profileId".into(),
+            retry_after: None,
+        },
     }
+}
+
+/// What one answer says about the session, if it decides anything before
+/// its body is read.
+fn judge(a: &Answer, what: &str) -> Option<Probe> {
+    if a.status == 401 || signed_out_redirect(a) {
+        let how = if a.status == 401 {
+            "401".to_string()
+        } else {
+            format!("{} to the sign-in page", a.status)
+        };
+        return Some(Probe::SignedOut(format!("{what} answered {how}")));
+    }
+    if let Some(i) = a.inconclusive() {
+        return Some(Probe::Inconclusive {
+            reason: format!("{what} answered {}", i.status),
+            retry_after: i.retry_after,
+        });
+    }
+    (!a.ok()).then(|| Probe::Failed(CliError::Upstream(format!("{what} answered {}", a.status))))
 }
 
 /// A redirect to the sign-in page.

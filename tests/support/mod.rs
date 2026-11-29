@@ -37,6 +37,8 @@ pub struct State {
     pub blocked: bool,
     /// The immunization record answers 500.
     pub immunizations_broken: bool,
+    /// The account's profile answers this status instead.
+    pub user_info_status: Option<u16>,
 }
 
 pub struct Mock {
@@ -67,6 +69,10 @@ impl Mock {
 
     pub fn block(&self) {
         self.state.lock().unwrap().blocked = true;
+    }
+
+    pub fn answer_user_info(&self, status: u16) {
+        self.state.lock().unwrap().user_info_status = Some(status);
     }
 
     pub fn break_immunizations(&self) {
@@ -278,6 +284,9 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
     }
     match (req.method.as_str(), p) {
         ("POST", "/account/userInfo") => {
+            if let Some(status) = s.user_info_status {
+                return json_resp(status, "{}");
+            }
             let mut r = json_resp(200, fixture("site/user-info.json"));
             // The site rotates its bot-manager cookie on reads.
             r.headers

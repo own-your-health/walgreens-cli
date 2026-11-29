@@ -28,13 +28,29 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
     // A session that still works is kept: in a Chrome profile that is still
     // signed in no new sign-in cookie would appear, and the window would
     // wait for nothing. Only a signed-out answer opens it.
-    if let Some(mut stored) = store.get(profile).ok().flatten() {
-        match crate::wag::probe(&endpoints, &stored.jar, stored.user_agent.as_deref()) {
+    // An entry this walgreens cannot read is replaced by the new sign-in;
+    // any other vault error stops here, before a window opens.
+    let stored = match store.get(profile) {
+        Ok(l) => l,
+        Err(e) if e.reason() == Some(Reason::CredentialUnreadable) => {
+            if !quiet {
+                eprintln!("warning: {}; a new sign-in replaces it", e.message());
+            }
+            None
+        }
+        Err(e) => return Err(e),
+    };
+    if let Some(mut stored) = stored {
+        let ua = stored.user_agent.clone();
+        match crate::wag::probe(&endpoints, &mut stored.jar, ua.as_deref()) {
             crate::wag::Probe::SignedIn => {
                 stored.used_at = Some(crate::time::now_rfc3339());
                 store.put(profile, &stored)?;
                 if !quiet {
-                    eprintln!("already signed in as profile `{profile}`; the stored session still works");
+                    eprintln!(
+                        "already signed in as profile `{profile}`; the stored session still works. To sign in \
+                         again (another account, say), run `{BIN} auth logout --profile {profile}` first."
+                    );
                 }
                 if json {
                     let mut v = AuthLogin::stored(true).to_json();
@@ -175,17 +191,35 @@ pub fn forget_profile(profile: &ProfileName) -> Result<bool, CliError> {
     Ok(removed)
 }
 
-pub fn reset(force: bool, interactive: bool, json: bool, quiet: bool) -> Result<(), CliError> {
+/// `auth reset`: every stored session, the vault's key, and the kept Chrome
+/// profile of every configured profile, each of which holds a session too.
+pub fn reset(
+    profiles: &[ProfileName],
+    force: bool,
+    interactive: bool,
+    json: bool,
+    quiet: bool,
+) -> Result<(), CliError> {
     pk_cli_core::confirm::require_confirmable(force, interactive, "remove every stored session")?;
     pk_cli_core::confirm::confirm(
         force,
-        "Remove every stored session and the vault's key from the keychain?",
+        "Remove every stored session, the vault's key from the keychain, and every kept Chrome profile?",
     )?;
     let removed = LoginStore::open()?.clear()?;
+    let mut browsers = 0;
+    for p in profiles {
+        if crate::signin::forget_browser_profile(p)? {
+            browsers += 1;
+        }
+    }
     if json {
-        output::json(&json!({ "schema": "auth-reset/v1", "removed": removed }));
+        output::json(&json!({
+            "schema": "auth-reset/v1",
+            "removed": removed,
+            "browser_profiles_removed": browsers,
+        }));
     } else if !quiet {
-        eprintln!("removed {removed} stored session(s) and the vault's key");
+        eprintln!("removed {removed} stored session(s), the vault's key and {browsers} Chrome profile(s)");
     }
     Ok(())
 }

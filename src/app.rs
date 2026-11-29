@@ -77,7 +77,15 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
     match &cli.command {
         Command::Auth(AuthCmd::Reset { force }) => {
             source::no_profile(cli, "auth reset")?;
-            crate::auth::reset(*force, cli.common.interactive(), ctx.json(), ctx.quiet())
+            let profiles: Vec<ProfileName> = ctx
+                .config()?
+                .profiles
+                .list()
+                .profiles
+                .iter()
+                .filter_map(|p| ProfileName::parse(&p.name).ok())
+                .collect();
+            crate::auth::reset(&profiles, *force, cli.common.interactive(), ctx.json(), ctx.quiet())
         }
         Command::Auth(cmd) => {
             let cfg = ctx.config()?;

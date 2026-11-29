@@ -83,7 +83,8 @@ pub enum AuthCmd {
     /// stores the password. The Chrome profile is kept, with the session's
     /// cookies, at ~/Library/Application Support/piekstra.walgreens/
     /// browser-profile-<PROFILE> until `auth logout`. A session that still
-    /// works is kept, and no window opens. A new sign-in replaces the session
+    /// works is kept, and no window opens; `auth logout` first signs in
+    /// anew. A new sign-in replaces the session
     /// stored for the profile. Outside the browser a session lasts about 10
     /// to 30 minutes, so sign in just before an export.
     Login(LoginCmd),
@@ -93,8 +94,8 @@ pub enum AuthCmd {
     /// Remove the session stored for --profile and its Chrome profile
     /// (auth-logout/v1).
     Logout,
-    /// Remove every stored session and the vault's key from the keychain
-    /// (auth-reset/v1). Asks first; without a terminal it needs --force
+    /// Remove every stored session, the vault's key from the keychain, and
+    /// every profile's kept Chrome profile (auth-reset/v1). Asks first; without a terminal it needs --force
     /// (exit 6).
     Reset {
         /// Do not ask.

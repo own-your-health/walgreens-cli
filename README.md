@@ -44,13 +44,14 @@ sign-in shows up in Chrome's cookie store, walgreens quits that Chrome so
 the session is saved, reopens it briefly with a debugging port, copies the
 walgreens.com cookies into its encrypted vault once the site answers signed
 in, and closes it. If a stored session still works, `auth login` keeps it
-and opens no window.
+and opens no window; to sign in again anyway, `walgreens auth logout
+--profile <PROFILE>` first.
 
 The Chrome profile is kept for the login at
 `~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`.
 walgreens sets it to continue where it left off, so **it keeps the
 session's cookies on disk** between runs, until `walgreens auth logout
---profile <PROFILE>` deletes it.
+--profile <PROFILE>` (or `profiles remove`, or `auth reset`) deletes it.
 
 **A session lasts about 10 to 30 minutes outside the browser**, and
 walgreens cannot renew one without you. Sign in just before an export. A
@@ -129,8 +130,10 @@ Family members whose prescriptions the account manages are not read.
 | `api <METHOD> <PATH>` | one of the reads `docs/api.md` lists, as it answers |
 | `config path\|show`, `self-update`, `completions`, `info` | the family's standard commands |
 
-Exit codes: 0 ok, 2 usage, 3 sign-in needed, 4 not found, 5 Walgreens
-failed, 6 confirmation needed.
+Exit codes: 0 ok, 1 a local failure (Chrome would not start or quit, the
+Chrome profile is busy or broken), 2 usage, 3 sign-in needed, 4 not found,
+5 Walgreens failed or answered nothing clear, 6 confirmation needed, 130 a
+sign-in interrupted with Ctrl-C.
 
 ## License
 
