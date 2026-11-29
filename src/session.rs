@@ -117,6 +117,9 @@ pub struct Login {
     pub signed_in_at: Option<String>,
     /// When a read last went through, RFC 3339 UTC.
     pub used_at: Option<String>,
+    /// When the site last refused the session (a 401 or the sign-in page),
+    /// RFC 3339 UTC. Set means it has ended; a sign-in replaces the Login.
+    pub refused_at: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -128,6 +131,8 @@ struct EntryOut<'a> {
     signed_in_at: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     used_at: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused_at: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -139,6 +144,8 @@ struct EntryIn {
     signed_in_at: Option<String>,
     #[serde(default)]
     used_at: Option<String>,
+    #[serde(default)]
+    refused_at: Option<String>,
 }
 
 impl Login {
@@ -148,6 +155,7 @@ impl Login {
             user_agent: self.user_agent.as_deref(),
             signed_in_at: self.signed_in_at.as_deref(),
             used_at: self.used_at.as_deref(),
+            refused_at: self.refused_at.as_deref(),
         }
     }
 
@@ -161,6 +169,7 @@ impl Login {
             user_agent: read.user_agent.filter(|u| !u.is_empty()),
             signed_in_at: read.signed_in_at,
             used_at: read.used_at,
+            refused_at: read.refused_at,
         })
     }
 }
@@ -346,6 +355,7 @@ mod tests {
             user_agent: Some("Mozilla/5.0 (test)".into()),
             signed_in_at: Some("2026-01-02T03:04:05Z".into()),
             used_at: None,
+            refused_at: None,
         }
     }
 

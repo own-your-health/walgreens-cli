@@ -127,10 +127,17 @@ fn a_working_session_is_kept_and_an_ended_one_is_replaced() {
     assert_eq!(again["already_signed_in"], true);
     assert_eq!(w.mock.sign_ins(), 1, "no window for a session that works");
     w.mock.end_session();
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    assert_eq!(w.json(&["auth", "status"])["session"], "ended");
     let fresh = w.json(&["auth", "login"]);
     assert_eq!(fresh["already_signed_in"], false);
     assert_eq!(w.mock.sign_ins(), 2, "a signed-out answer opens the window");
     w.json(&["patients", "list"]);
+    assert_eq!(
+        w.json(&["auth", "status"])["session"],
+        "stored",
+        "a new sign-in clears the refusal"
+    );
 }
 
 #[test]
@@ -315,6 +322,11 @@ fn an_ended_session_is_exit_3_with_the_sign_in_as_remedy() {
         );
     }
     assert_eq!(w.mock.sign_ins(), 1, "no sign-in without the person");
+    // A refused read is not a use: status says ended, not stored.
+    let s = w.json(&["auth", "status"]);
+    assert_eq!(s["session"], "ended", "{s}");
+    assert_eq!(s["authenticated"], false);
+    assert!(s["refused_at"].is_string());
 }
 
 #[test]

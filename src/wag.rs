@@ -82,7 +82,10 @@ impl Reader {
             self.dirty = true;
         }
         if a.status == 401 || signed_out_redirect(&a) {
-            self.save()?;
+            // Keep what the answer set, but a refused read is not a use.
+            self.login.refused_at = Some(crate::time::now_rfc3339());
+            self.store.put(&self.profile, &self.login)?;
+            self.dirty = false;
             return Err(self.ended());
         }
         if a.status == 403 && a.text().contains("Access Denied") {
@@ -99,6 +102,7 @@ impl Reader {
     fn save(&mut self) -> Result<(), CliError> {
         if self.dirty {
             self.login.used_at = Some(crate::time::now_rfc3339());
+            self.login.refused_at = None;
             self.store.put(&self.profile, &self.login)?;
             self.dirty = false;
         }

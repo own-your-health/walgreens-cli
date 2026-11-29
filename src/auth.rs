@@ -45,6 +45,7 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
         match crate::wag::probe(&endpoints, &mut stored.jar, ua.as_deref()) {
             crate::wag::Probe::SignedIn => {
                 stored.used_at = Some(crate::time::now_rfc3339());
+                stored.refused_at = None;
                 store.put(profile, &stored)?;
                 if !quiet {
                     eprintln!(
@@ -88,6 +89,7 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
             user_agent: signed.user_agent,
             signed_in_at: Some(now.clone()),
             used_at: None,
+            refused_at: None,
         },
     )?;
     if !quiet {
@@ -121,13 +123,15 @@ fn minutes_since(at: &str) -> Option<u64> {
 /// - `stored`: a session is stored and was used within the last
 ///   [`SESSION_MINUTES`] minutes;
 /// - `likely_ended`: one is stored and was last used longer ago;
+/// - `ended`: the site refused the stored session on the last read;
 /// - `unreadable`: an entry is stored that this walgreens cannot read.
-pub fn session_state(stored: bool, readable: bool, likely_ended: bool) -> &'static str {
-    match (stored, readable, likely_ended) {
-        (false, _, _) => "none",
-        (true, false, _) => "unreadable",
-        (true, true, true) => "likely_ended",
-        (true, true, false) => "stored",
+pub fn session_state(stored: bool, readable: bool, refused: bool, likely_ended: bool) -> &'static str {
+    match (stored, readable, refused, likely_ended) {
+        (false, ..) => "none",
+        (true, false, ..) => "unreadable",
+        (true, true, true, _) => "ended",
+        (true, true, false, true) => "likely_ended",
+        (true, true, false, false) => "stored",
     }
 }
 
@@ -150,16 +154,23 @@ pub fn status(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliE
     // through is the site seeing it alive.
     let age = used_at.as_deref().or(signed_in_at.as_deref()).and_then(minutes_since);
     let likely_ended = age.is_some_and(|m| m >= SESSION_MINUTES);
-    let mut status = AuthStatus::new(true, login.is_some() && !likely_ended, AuthMethod::BrowserSession);
+    let refused_at = login.as_ref().and_then(|l| l.refused_at.clone());
+    let refused = refused_at.is_some();
+    let mut status = AuthStatus::new(
+        true,
+        login.is_some() && !likely_ended && !refused,
+        AuthMethod::BrowserSession,
+    );
     status.account = Some(profile.to_string());
     status.credential_in_keychain = Some(stored);
     let browser_profile = crate::signin::browser_profile_exists(profile);
-    let state = session_state(stored, login.is_some(), likely_ended);
+    let state = session_state(stored, login.is_some(), refused, likely_ended);
     if json {
         let mut v = status.to_json();
         v["session"] = json!(state);
         v["signed_in_at"] = json!(signed_in_at);
         v["used_at"] = json!(used_at);
+        v["refused_at"] = json!(refused_at);
         v["minutes_since_use"] = json!(age);
         v["likely_ended"] = json!(login.is_some() && likely_ended);
         v["renews_itself"] = json!(false);
@@ -174,7 +185,9 @@ pub fn status(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliE
             println!("Last read:     {at}");
         }
         if login.is_some() {
-            if likely_ended {
+            if let Some(at) = &refused_at {
+                println!("Session:       ended; the site refused it at {at}. `{BIN} auth login --profile {profile}`");
+            } else if likely_ended {
                 println!(
                     "Session:       likely ended (over {SESSION_MINUTES} minutes); `{BIN} auth login --profile \
                      {profile}`"
@@ -362,10 +375,12 @@ mod tests {
 
     #[test]
     fn the_session_state_is_one_word() {
-        assert_eq!(session_state(false, false, false), "none");
-        assert_eq!(session_state(true, false, false), "unreadable");
-        assert_eq!(session_state(true, true, false), "stored");
-        assert_eq!(session_state(true, true, true), "likely_ended");
+        assert_eq!(session_state(false, false, false, false), "none");
+        assert_eq!(session_state(true, false, true, true), "unreadable");
+        assert_eq!(session_state(true, true, false, false), "stored");
+        assert_eq!(session_state(true, true, false, true), "likely_ended");
+        assert_eq!(session_state(true, true, true, false), "ended");
+        assert_eq!(session_state(true, true, true, true), "ended");
     }
 
     #[test]

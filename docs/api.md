@@ -109,9 +109,12 @@ minutes have passed since its last use. It sends no request to find out.
 | `none` | false | nothing is stored for the profile |
 | `stored` | true | a session is stored and was used within 30 minutes |
 | `likely_ended` | false | one is stored, last used longer ago: sign in before reading |
+| `ended` | false | the site refused it on the last read (a 401 or the sign-in page): sign in |
 | `unreadable` | false | an entry is stored that this walgreens cannot read: `auth logout`, then sign in |
 
-It also carries `signed_in_at`, `used_at`, `minutes_since_use`,
+`used_at` moves only when a read goes through; a refused read sets
+`refused_at` instead, and a new sign-in clears it. It also carries
+`signed_in_at`, `used_at`, `refused_at`, `minutes_since_use`,
 `likely_ended`, `renews_itself` (always false) and `browser_profile`
 (whether the kept Chrome profile exists).
 
