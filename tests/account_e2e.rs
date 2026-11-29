@@ -117,12 +117,19 @@ fn the_sign_in_is_kept_and_reported() {
     assert_eq!(s["likely_ended"], false);
     assert_eq!(s["renews_itself"], false);
     assert!(s["signed_in_at"].is_string());
-    // A second sign-in replaces the first.
-    w.cmd()
-        .args(["-q", "auth", "login", "--profile", "home"])
-        .assert()
-        .success();
-    assert_eq!(w.mock.sign_ins(), 2);
+}
+
+#[test]
+fn a_working_session_is_kept_and_an_ended_one_is_replaced() {
+    let w = World::signed_in();
+    let again = w.json(&["auth", "login"]);
+    assert_eq!(again["already_signed_in"], true);
+    assert_eq!(w.mock.sign_ins(), 1, "no window for a session that works");
+    w.mock.end_session();
+    let fresh = w.json(&["auth", "login"]);
+    assert_eq!(fresh["already_signed_in"], false);
+    assert_eq!(w.mock.sign_ins(), 2, "a signed-out answer opens the window");
+    w.json(&["patients", "list"]);
 }
 
 #[test]

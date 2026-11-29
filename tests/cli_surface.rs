@@ -236,7 +236,8 @@ fn api_sends_only_the_listed_reads() {
 
 #[test]
 fn auth_login_takes_no_password() {
-    for flag in ["--password", "--username", "--stdin"] {
+    // --fresh-profile is refused too: the hand-off needs the kept profile.
+    for flag in ["--password", "--username", "--stdin", "--fresh-profile"] {
         cb().args(["auth", "login", "--profile", "home", flag, "x"])
             .assert()
             .code(2);

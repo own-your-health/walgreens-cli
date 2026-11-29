@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pk_cli_core::CliError;
 use reqwest::blocking::Client as Http;
-use reqwest::header::{CONTENT_TYPE, LOCATION, SET_COOKIE};
+use reqwest::header::{CONTENT_TYPE, LOCATION, RETRY_AFTER, SET_COOKIE};
 
 use crate::session;
 
@@ -80,12 +80,25 @@ pub struct Answer {
     pub location: Option<String>,
     /// `name=value` of each `Set-Cookie`.
     pub cookies: Vec<(String, String)>,
+    /// `Retry-After`, as sent.
+    pub retry_after: Option<String>,
     pub body: Vec<u8>,
 }
 
 impl Answer {
     pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// An answer that says nothing about the session: a 429, a 5xx, or a
+    /// 403 HTML page from the edge (`pk_cli_core::transport`).
+    pub fn inconclusive(&self) -> Option<pk_cli_core::transport::Inconclusive> {
+        pk_cli_core::transport::inconclusive_answer(
+            self.status,
+            self.content_type.as_deref(),
+            self.retry_after.as_deref(),
+            i64::try_from(crate::time::now()).unwrap_or(i64::MAX),
+        )
     }
 
     pub fn ok(&self) -> bool {
@@ -180,6 +193,10 @@ impl Client {
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
         let location = headers.get(LOCATION).and_then(|v| v.to_str().ok()).map(str::to_string);
+        let retry_after = headers
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let cookies = headers
             .get_all(SET_COOKIE)
             .iter()
@@ -195,6 +212,7 @@ impl Client {
             content_type,
             location,
             cookies,
+            retry_after,
             body,
         })
     }

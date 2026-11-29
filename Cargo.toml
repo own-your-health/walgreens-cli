@@ -19,16 +19,16 @@ name = "walgreens"
 path = "src/main.rs"
 
 [dependencies]
-# Every pk-cli-* on the cli-common tag medical-common v0.6.13 builds on, so
+# Every pk-cli-* on the cli-common tag medical-common 0.6.14 (8178da4, untagged yet) builds on, so
 # each shared crate is compiled once.
-pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1", features = ["reqwest"] }
-pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
-pk-cli-selfupdate = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
-pk-cli-auth = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
-pk-cli-secrets = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
+pk-cli-core = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0", features = ["reqwest"] }
+pk-cli-config = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-selfupdate = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-auth = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-cli-secrets = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
 # The sign-in hand-off's Chrome profile (docs/api.md, "Signing in").
-pk-cli-browser = { git = "https://github.com/piekstra/cli-common", tag = "v0.39.1" }
-pk-med-records = { git = "https://github.com/own-your-health/medical-common", tag = "v0.6.13" }
+pk-cli-browser = { git = "https://github.com/piekstra/cli-common", tag = "v0.40.0" }
+pk-med-records = { git = "https://github.com/own-your-health/medical-common", rev = "8178da4cfc230ae972c9aa5988bea41b87a95820" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
 clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"

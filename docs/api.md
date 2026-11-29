@@ -33,20 +33,41 @@ The sign-in is behind Akamai's bot manager (`_abck`, `bm_sz`, `ak_bmsc`,
 A refused attempt seems to raise the account's risk score: the refusal
 right after the HTTP attempt was in a window that otherwise worked. So
 walgreens never signs in itself. `auth login` hands the sign-in to the
-person:
+person, through pk-cli-browser's `Launch::sign_in_without_port` (cli-common
+v0.40.0):
 
-1. Chrome opens on `/login.jsp` in a Chrome profile walgreens keeps for the
-   login, with no debugging port and no automation flags. The profile
-   restores its last session on start
-   (`session.restore_on_startup = 1`), so the session-only cookies survive
-   a restart.
-2. The person signs in and quits Chrome (⌘Q). A quit by `SIGINT` saves the
-   session; `SIGTERM` records a crash and loses it.
-3. walgreens reopens the profile with a debugging port and no URL, so the
-   session restores, reads the cookies for `walgreens.com` over CDP, and
-   closes Chrome with `Browser.close`.
-4. The cookies and Chrome's User-Agent go into the vault. A jar without
-   `jwt` is not a sign-in (exit 3).
+1. First it reads `/account/userInfo` with the stored cookies, if any. A
+   200 with a `profileId` keeps them: no window opens, since in a Chrome
+   profile that is still signed in no new sign-in cookie would appear. Only
+   a 401 or a redirect to the sign-in page goes on. An answer that says
+   nothing (a 429, a 5xx, the edge's 403 page) exits 5.
+2. Once per Chrome profile, the profile is set to continue where it left
+   off (`session.restore_on_startup = 1`, through Chrome's own settings
+   page), so the session-only cookies survive a restart.
+3. Chrome opens on `/login.jsp` in the profile walgreens keeps for the
+   login, `~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`,
+   with no debugging port and no automation flags. The person signs in.
+4. The crate reads the profile's cookie database (names and creation times
+   only) every 2 seconds until a `jwt` for `walgreens.com` newer than the
+   one there before appears, then quits that Chrome with `SIGINT`, so the
+   session is saved. `SIGTERM` would record a crash and lose it.
+5. Chrome reopens with a debugging port and no URL, on the restored
+   session. The capture takes the `walgreens.com` cookie jar and Chrome's
+   User-Agent once `/account/userInfo`, with the account page's CSRF token,
+   answers 200 with a `profileId`. A 401 or a redirect waits; an answer
+   that says nothing backs off and asks again. Then Chrome closes.
+6. The cookies and the User-Agent go into the vault.
+
+A sign-in that does not finish within `--timeout` (600 seconds), or a
+window closed before it, exits 3: run `walgreens auth login` again and sign
+in in the window. Ctrl-C stores nothing and exits with code 130. A Chrome still
+running in the profile, or one that would not quit or recorded a crash,
+exits 1 with the crate's message. `--fresh-profile` does not exist here:
+the hand-off needs the kept profile.
+
+The kept profile holds the session's cookies on disk, in Chrome's own
+encrypted store, until `auth logout` deletes it. Deleting it is also the
+only way to undo the continue-where-you-left-off setting.
 
 The browser-explore plugin's `browser-handoff` skill describes the
 technique.
@@ -168,5 +189,5 @@ lists the field names without their values.
 Every request in the reading table was observed signed in, in November
 2026, and the userInfo, printrx and vaccineHistory reads were then sent
 outside the browser with the headers this page gives. The browser hand-off
-was run by hand on two accounts. walgreens's own `auth login` has not yet
-been run against the site.
+was run by hand. walgreens's own `auth login`, and its
+reads, have been run only against the tests' local site so far.

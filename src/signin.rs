@@ -72,15 +72,73 @@ pub fn browser_profile_exists(profile: &ProfileName) -> bool {
     !crate::session::hermetic() && pk_cli_browser::named_profile_exists(BIN, &browser_profile(profile)).unwrap_or(false)
 }
 
-/// The hand-off in Chrome.
+/// What `auth login` tells the owner to do after a sign-in that did not
+/// finish.
+pub const AGAIN: &str = "run walgreens auth login again and sign in in the window";
+
+/// The hand-off in Chrome (`pk_cli_browser`'s `sign_in_without_port`):
+///
+/// 1. once per Chrome profile, the profile is set to restore its session;
+/// 2. Chrome opens on the sign-in page with no debugging port;
+/// 3. once the profile's cookie store holds a `jwt` newer than before, that
+///    Chrome is quit with SIGINT, so the session is saved;
+/// 4. Chrome reopens with a port on the restored session, and the capture
+///    takes the walgreens.com cookie jar once `/account/userInfo` answers
+///    signed in, then closes it.
 struct Browser;
 
 impl SignIn for Browser {
-    fn sign_in(&self, _profile: &ProfileName, _timeout: Duration, _quiet: bool) -> Result<Signed, CliError> {
-        Err(CliError::Other(
-            "this walgreens build has no browser sign-in yet; install a release that has one".into(),
-        ))
+    fn sign_in(&self, profile: &ProfileName, timeout: Duration, quiet: bool) -> Result<Signed, CliError> {
+        use pk_cli_browser::{capture, BrowserError, Capture, Confirm, HostRule, Launch, SignInWait};
+
+        let endpoints = Endpoints::production();
+        let launch = Launch::new(BIN)
+            .url(LOGIN_URL)
+            .profile_name(browser_profile(profile))
+            .quiet(quiet)
+            .login_hint(format!("{BIN} auth login --profile {profile}"))
+            .sign_in_without_port(SignInWait::new(COOKIE_DOMAIN, SIGNED_IN_COOKIE));
+        let host = HostRule::domain(COOKIE_DOMAIN).map_err(CliError::from)?;
+        let check = Capture::new("Walgreens", host)
+            .cookie_jar(COOKIE_DOMAIN)
+            .with_user_agent()
+            .confirm(move |c| {
+                let jar = jar_of(c);
+                if !jar.contains(SIGNED_IN_COOKIE) {
+                    return Confirm::NotYet(format!("no `{SIGNED_IN_COOKIE}` cookie yet"));
+                }
+                match crate::wag::probe(&endpoints, &jar, c.user_agent()) {
+                    crate::wag::Probe::SignedIn => Confirm::Ready,
+                    crate::wag::Probe::SignedOut(reason) => Confirm::NotYet(reason),
+                    crate::wag::Probe::Inconclusive { reason, retry_after } => {
+                        Confirm::Undecided { reason, retry_after }
+                    }
+                    crate::wag::Probe::Failed(e) => Confirm::Fail(e),
+                }
+            });
+        match capture(launch, &check, timeout) {
+            Ok(c) => confirm(jar_of(&c), c.user_agent().map(str::to_string)),
+            Err(BrowserError::TimedOut(m)) | Err(BrowserError::WindowClosed(m)) => {
+                Err(CliError::Auth(m).because(Reason::NoCredential).with_remedy(AGAIN))
+            }
+            Err(BrowserError::Canceled) => {
+                if !quiet {
+                    eprintln!("sign-in canceled; nothing was stored");
+                }
+                std::process::exit(130)
+            }
+            Err(e) => Err(e.into()),
+        }
     }
+}
+
+/// The capture's walgreens.com cookies as a jar.
+fn jar_of(c: &pk_cli_browser::Captured) -> Jar {
+    let mut jar = Jar::new();
+    for cookie in c.jar() {
+        jar.set(cookie.name(), cookie.value().expose());
+    }
+    jar
 }
 
 /// The tests' site: its `/__test/browser-sign-in` answers with the cookies

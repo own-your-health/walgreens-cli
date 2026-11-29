@@ -25,6 +25,35 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
     }
     let store = LoginStore::open()?;
     let endpoints = Endpoints::current()?;
+    // A session that still works is kept: in a Chrome profile that is still
+    // signed in no new sign-in cookie would appear, and the window would
+    // wait for nothing. Only a signed-out answer opens it.
+    if let Some(mut stored) = store.get(profile).ok().flatten() {
+        match crate::wag::probe(&endpoints, &stored.jar, stored.user_agent.as_deref()) {
+            crate::wag::Probe::SignedIn => {
+                stored.used_at = Some(crate::time::now_rfc3339());
+                store.put(profile, &stored)?;
+                if !quiet {
+                    eprintln!("already signed in as profile `{profile}`; the stored session still works");
+                }
+                if json {
+                    let mut v = AuthLogin::stored(true).to_json();
+                    v["already_signed_in"] = json!(true);
+                    v["signed_in_at"] = json!(stored.signed_in_at);
+                    output::json(&v);
+                }
+                return Ok(());
+            }
+            crate::wag::Probe::SignedOut(_) => {}
+            crate::wag::Probe::Inconclusive { reason, .. } => {
+                return Err(CliError::Upstream(format!(
+                    "could not tell whether the stored session still works: {reason}"
+                ))
+                .with_remedy("try again in a few minutes; no window was opened"));
+            }
+            crate::wag::Probe::Failed(e) => return Err(e),
+        }
+    }
     let signed = crate::signin::for_endpoints(&endpoints).sign_in(profile, Duration::from_secs(cmd.timeout), quiet)?;
     let now = crate::time::now_rfc3339();
     let cookies = signed.jar.len();
@@ -45,6 +74,7 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
     }
     if json {
         let mut v = AuthLogin::stored(true).to_json();
+        v["already_signed_in"] = json!(false);
         v["signed_in_at"] = json!(now);
         output::json(&v);
     }
