@@ -196,6 +196,19 @@ fn auth_logout_without_a_sign_in_removes_nothing() {
 }
 
 #[test]
+fn auth_reset_with_an_unreadable_config_fails_after_the_wipe() {
+    let base = configured();
+    std::fs::write(base.join("walgreens").join("config.json"), "not json").unwrap();
+    let out = cb_in(base)
+        .args(["auth", "reset", "--force", "--json"])
+        .assert()
+        .code(1);
+    let v = error_of(&out);
+    assert!(v["error"]["message"].as_str().unwrap().contains("still on disk"), "{v}");
+    assert!(v.get("schema").is_none(), "one document: the error");
+}
+
+#[test]
 fn auth_reset_needs_force_without_a_terminal() {
     cb().args(["auth", "reset"]).assert().code(6);
     cb().args(["-q", "auth", "reset", "--force"]).assert().success();

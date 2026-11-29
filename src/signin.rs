@@ -111,6 +111,10 @@ impl SignIn for Browser {
         // before those reads.
         let checked: std::sync::Arc<std::sync::Mutex<Option<Jar>>> = Default::default();
         let slot = checked.clone();
+        // When the site last answered signed out: the next check waits
+        // SIGNED_OUT_PAUSE, so a session the site refuses is not asked about
+        // at every poll.
+        let refused: std::sync::Mutex<Option<std::time::Instant>> = Default::default();
         let check = Capture::new("Walgreens", host)
             .cookie_jar(COOKIE_DOMAIN)
             .with_user_agent()
@@ -119,7 +123,15 @@ impl SignIn for Browser {
                 if !jar.contains(SIGNED_IN_COOKIE) {
                     return Confirm::NotYet(format!("no `{SIGNED_IN_COOKIE}` cookie yet"));
                 }
+                if let Some(at) = refused.lock().ok().and_then(|r| *r) {
+                    if at.elapsed() < SIGNED_OUT_PAUSE {
+                        return Confirm::NotYet("the site answered signed out; checking again shortly".into());
+                    }
+                }
                 let p = crate::wag::probe(&endpoints, &mut jar, c.user_agent());
+                if let Ok(mut r) = refused.lock() {
+                    *r = matches!(p, crate::wag::Probe::SignedOut(_)).then(std::time::Instant::now);
+                }
                 if matches!(p, crate::wag::Probe::SignedIn) {
                     if let Ok(mut s) = slot.lock() {
                         *s = Some(jar);
@@ -171,6 +183,11 @@ fn from_browser(e: pk_cli_browser::BrowserError, profile: &ProfileName, quiet: b
         other => other.into(),
     }
 }
+
+/// How long the capture waits after the site answers signed out before it
+/// checks again: about 20 checks in the default 600 seconds, not one per
+/// 3-second poll.
+pub const SIGNED_OUT_PAUSE: Duration = Duration::from_secs(30);
 
 /// The exit code of a sign-in the owner interrupted with Ctrl-C.
 pub const INTERRUPTED: i32 = 130;

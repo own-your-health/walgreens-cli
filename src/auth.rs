@@ -201,8 +201,11 @@ pub fn forget_profile(profile: &ProfileName) -> Result<bool, CliError> {
 
 /// `auth reset`: every stored session, the vault's key, and the kept Chrome
 /// profile of every configured profile, each of which holds a session too.
+/// `profiles` is `None` when the config could not be read to list them: the
+/// vault is still cleared, and the run then fails saying the Chrome
+/// profiles are still on disk. A partial reset prints only its error.
 pub fn reset(
-    profiles: &[ProfileName],
+    profiles: Option<&[ProfileName]>,
     force: bool,
     interactive: bool,
     json: bool,
@@ -214,6 +217,15 @@ pub fn reset(
         "Remove every stored session, the vault's key from the keychain, and every kept Chrome profile?",
     )?;
     let removed = LoginStore::open()?.clear()?;
+    let Some(profiles) = profiles else {
+        return Err(CliError::Other(format!(
+            "removed {removed} stored session(s) and the vault's key, but the config could not be read, so no kept \
+             Chrome profile was removed; they are still on disk with their session cookies"
+        ))
+        .with_remedy(format!(
+            "repair or restore the config (`{BIN} config path`), then run `{BIN} auth reset` again"
+        )));
+    };
     let mut browsers = 0;
     let mut left = Vec::new();
     for p in profiles {
@@ -228,22 +240,22 @@ pub fn reset(
             }
         }
     }
+    if !left.is_empty() {
+        return Err(CliError::Other(format!(
+            "removed {removed} stored session(s), the vault's key and {browsers} Chrome profile(s), but the Chrome \
+             profile of {} is still on disk",
+            left.join(", ")
+        ))
+        .with_remedy(format!("quit its Chrome and run `{BIN} auth reset` again")));
+    }
     if json {
         output::json(&json!({
             "schema": "auth-reset/v1",
             "removed": removed,
             "browser_profiles_removed": browsers,
-            "browser_profiles_left": left,
         }));
     } else if !quiet {
         eprintln!("removed {removed} stored session(s), the vault's key and {browsers} Chrome profile(s)");
-    }
-    if !left.is_empty() {
-        return Err(CliError::Other(format!(
-            "the stored sessions and the vault's key are removed, but the Chrome profile of {} is still on disk",
-            left.join(", ")
-        ))
-        .with_remedy(format!("quit its Chrome and run `{BIN} auth reset` again")));
     }
     Ok(())
 }

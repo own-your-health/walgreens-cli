@@ -62,7 +62,9 @@ v0.40.0):
 5. Chrome reopens with a debugging port and no URL, on the restored
    session. The capture takes the `walgreens.com` cookie jar and Chrome's
    User-Agent once `/account/userInfo`, with the account page's CSRF token,
-   answers 200 with a `profileId`, with the cookies those two answers set. A 401 or a redirect waits; an answer
+   answers 200 with a `profileId`, with the cookies those two answers set.
+   After a signed-out answer the check waits 30 seconds before asking again,
+   so a session the site refuses is not asked about at every poll. A 401 or a redirect waits; an answer
    that says nothing backs off and asks again. Then Chrome closes.
 6. The cookies and the User-Agent go into the vault.
 

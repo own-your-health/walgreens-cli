@@ -26,7 +26,9 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
 - The kept Chrome profile is set to continue where it left off, so it
   holds the session's cookies on disk, in Chrome's own encrypted cookie
   store, between runs. `auth logout`, `profiles remove` and `auth reset`
-  delete it.
+  delete it. `auth reset` finds the Chrome profiles through the config
+  file: if that cannot be read, it clears the vault, leaves the Chrome
+  profiles on disk, and fails saying so.
 - A cookie value never goes on a command line or into a log. No error
   quotes an answer's body.
 - The config file (`0600`) holds the profile names: no secret, no email,
