@@ -355,6 +355,9 @@ pub fn api(
         Some(b) => reader.post(path, b, "/")?,
         None => reader.get(path, "/")?,
     };
+    if a.ok() && serde_json::from_slice::<Value>(&a.body).is_ok() {
+        reader.went_through()?;
+    }
     if !quiet {
         eprintln!(
             "{} {} ({} bytes)",

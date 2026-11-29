@@ -45,7 +45,9 @@ v0.40.0):
    status. If that keeps happening, `walgreens auth logout --profile <NAME>`
    removes the stored session, and `auth login` then opens the window. When
    the check finds the session signed in, the cookies its answers set are
-   kept; otherwise the stored entry is left as it was. To sign in again
+   kept. When it finds it signed out, the stored cookies are left as they
+   were and `refused_at` is recorded. On any other answer the entry is not
+   changed. To sign in again
    while a session works (another account, say), `auth logout` first.
 2. Once per Chrome profile, the profile is set to continue where it left
    off (`session.restore_on_startup = 1`), so the session-only cookies
@@ -112,7 +114,8 @@ minutes have passed since its last use. It sends no request to find out.
 | `ended` | false | the site refused it on the last read (a 401 or the sign-in page): sign in |
 | `unreadable` | false | an entry is stored that this walgreens cannot read: `auth logout`, then sign in |
 
-`used_at` moves only when a read goes through; a refused read sets
+`used_at` moves only when a read goes through: the account page carried
+its CSRF token, or an answer was the JSON asked for. A refused read sets
 `refused_at` instead, and so does an `auth login` whose check finds the
 stored session signed out. It is cleared by a new sign-in, by a later read
 that goes through, or by `auth login` finding the stored session still

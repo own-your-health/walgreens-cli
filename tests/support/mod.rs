@@ -44,6 +44,8 @@ pub struct State {
     pub sign_in_fails: bool,
     /// Every read answers this status, and rotates bm_sv.
     pub outage: Option<u16>,
+    /// The account page answers 200 with a challenge page and no token.
+    pub challenge: bool,
 }
 
 pub struct Mock {
@@ -75,6 +77,11 @@ impl Mock {
     /// The person closes the window without signing in.
     pub fn fail_sign_in(&self) {
         self.state.lock().unwrap().sign_in_fails = true;
+    }
+
+    /// The account page answers a 200 challenge page with no CSRF token.
+    pub fn challenge(&self) {
+        self.state.lock().unwrap().challenge = true;
     }
 
     /// Every read answers `status` (a 503, say) and sets a cookie.
@@ -274,6 +281,9 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
             r.headers.push(("Set-Cookie".into(), c));
         }
         return r;
+    }
+    if s.challenge && p == "/youraccount/default.jsp" {
+        return html("<html><head><title>One moment</title></head><body></body></html>".into());
     }
     if s.blocked {
         return Resp {

@@ -191,6 +191,19 @@ fn a_server_error_neither_clears_a_refusal_nor_counts_as_use() {
 }
 
 #[test]
+fn a_200_page_without_the_token_is_not_a_use() {
+    let w = World::signed_in();
+    w.mock.end_session();
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    let before = w.json(&["auth", "status"]);
+    w.mock.challenge();
+    w.cmd().args(["patients", "list", "--profile", "home"]).assert().code(5);
+    let after = w.json(&["auth", "status"]);
+    assert_eq!(after["session"], "ended", "{after}");
+    assert_eq!(after["used_at"], before["used_at"]);
+}
+
+#[test]
 fn a_kept_session_keeps_the_cookies_its_check_got() {
     let w = World::signed_in();
     w.json(&["auth", "login"]);

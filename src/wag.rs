@@ -84,16 +84,10 @@ impl Reader {
             self.store.put(&self.profile, &self.login)?;
             return Err(self.ended());
         }
-        if a.ok() {
-            if changed || !self.marked_used {
-                self.login.used_at = Some(crate::time::now_rfc3339());
-                self.login.refused_at = None;
-                self.store.put(&self.profile, &self.login)?;
-                self.marked_used = true;
-            }
-        } else if changed {
-            // A rate limit or a server error says nothing about the session:
-            // keep the cookies, leave used_at and refused_at as they were.
+        if changed {
+            // Keep the cookies. Whether the read went through is the
+            // caller's to say (`went_through`): a 200 can be a challenge
+            // page, and a rate limit or server error says nothing.
             self.store.put(&self.profile, &self.login)?;
         }
         if a.status == 403 && a.text().contains("Access Denied") {
@@ -104,6 +98,19 @@ impl Reader {
             .with_remedy("wait and read again later; do not sign in again for it (docs/api.md, \"Traps\")"));
         }
         Ok(a)
+    }
+
+    /// A read went through: the account page carried its token, or an answer
+    /// was the JSON asked for. Stamps `used_at` (once per run) and clears a
+    /// recorded refusal.
+    pub fn went_through(&mut self) -> Result<(), CliError> {
+        if !self.marked_used {
+            self.login.used_at = Some(crate::time::now_rfc3339());
+            self.login.refused_at = None;
+            self.store.put(&self.profile, &self.login)?;
+            self.marked_used = true;
+        }
+        Ok(())
     }
 
     /// The CSRF token: `<meta name="_csrf" content="...">` in the account
@@ -121,6 +128,7 @@ impl Reader {
             CliError::Upstream("the account page carries no CSRF token".into()).with_remedy("docs/api.md, \"Traps\"")
         })?;
         self.csrf = Some(Secret::new(token.clone()));
+        self.went_through()?;
         Ok(Secret::new(token))
     }
 
@@ -148,7 +156,9 @@ impl Reader {
         if !a.ok() {
             return Err(CliError::Upstream(format!("{what} answered {}", a.status)));
         }
-        a.json(what)
+        let v = a.json(what)?;
+        self.went_through()?;
+        Ok(v)
     }
 }
 
