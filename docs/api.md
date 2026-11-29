@@ -102,6 +102,19 @@ before an export: `auth login` and the reads that follow run within the
 same few minutes. `auth status` says a session has likely ended once 30
 minutes have passed since its last use. It sends no request to find out.
 
+`auth status --json` (auth-status/v1) names the state in `session`:
+
+| `session` | `authenticated` | Means |
+|---|---|---|
+| `none` | false | nothing is stored for the profile |
+| `stored` | true | a session is stored and was used within 30 minutes |
+| `likely_ended` | false | one is stored, last used longer ago: sign in before reading |
+| `unreadable` | false | an entry is stored that this walgreens cannot read: `auth logout`, then sign in |
+
+It also carries `signed_in_at`, `used_at`, `minutes_since_use`,
+`likely_ended`, `renews_itself` (always false) and `browser_profile`
+(whether the kept Chrome profile exists).
+
 ## Reading
 
 Every read carries:

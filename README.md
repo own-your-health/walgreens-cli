@@ -56,7 +56,9 @@ session's cookies on disk** between runs, until `walgreens auth logout
 **A session lasts about 10 to 30 minutes outside the browser**, and
 walgreens cannot renew one without you. Sign in just before an export. A
 read whose session has ended exits 3 and names the command that signs in
-again.
+again. `walgreens auth status --profile <PROFILE> --json` says, without a
+request, whether a session is `stored`, `likely_ended` (unused for 30
+minutes), `unreadable` or `none`, in its `session` field.
 
 Try one sign-in at a time. If the site refuses it ("Sorry, we're
 experiencing an issue"), stop for the day: each refused attempt makes the

@@ -114,6 +114,23 @@ fn minutes_since(at: &str) -> Option<u64> {
     u64::try_from(now - secs).ok().map(|s| s / 60)
 }
 
+/// `auth status --json`'s `session`: what the vault holds for the profile,
+/// judged by time alone.
+///
+/// - `none`: nothing is stored;
+/// - `stored`: a session is stored and was used within the last
+///   [`SESSION_MINUTES`] minutes;
+/// - `likely_ended`: one is stored and was last used longer ago;
+/// - `unreadable`: an entry is stored that this walgreens cannot read.
+pub fn session_state(stored: bool, readable: bool, likely_ended: bool) -> &'static str {
+    match (stored, readable, likely_ended) {
+        (false, _, _) => "none",
+        (true, false, _) => "unreadable",
+        (true, true, true) => "likely_ended",
+        (true, true, false) => "stored",
+    }
+}
+
 /// `auth status`: local facts only, no request.
 pub fn status(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliError> {
     let store = LoginStore::open()?;
@@ -137,8 +154,10 @@ pub fn status(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliE
     status.account = Some(profile.to_string());
     status.credential_in_keychain = Some(stored);
     let browser_profile = crate::signin::browser_profile_exists(profile);
+    let state = session_state(stored, login.is_some(), likely_ended);
     if json {
         let mut v = status.to_json();
+        v["session"] = json!(state);
         v["signed_in_at"] = json!(signed_in_at);
         v["used_at"] = json!(used_at);
         v["minutes_since_use"] = json!(age);
@@ -340,6 +359,14 @@ pub fn api(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_session_state_is_one_word() {
+        assert_eq!(session_state(false, false, false), "none");
+        assert_eq!(session_state(true, false, false), "unreadable");
+        assert_eq!(session_state(true, true, false), "stored");
+        assert_eq!(session_state(true, true, true), "likely_ended");
+    }
 
     #[test]
     fn api_sends_only_the_listed_reads() {

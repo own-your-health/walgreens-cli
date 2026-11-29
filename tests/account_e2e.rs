@@ -115,6 +115,7 @@ fn the_sign_in_is_kept_and_reported() {
     assert_eq!(s["authenticated"], true);
     assert_eq!(s["method"], "browser-session");
     assert_eq!(s["likely_ended"], false);
+    assert_eq!(s["session"], "stored");
     assert_eq!(s["renews_itself"], false);
     assert!(s["signed_in_at"].is_string());
 }

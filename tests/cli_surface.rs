@@ -185,6 +185,7 @@ fn auth_status_without_a_sign_in_says_so() {
     assert_eq!(v["schema"], "auth-status/v1");
     assert_eq!(v["authenticated"], false);
     assert_eq!(v["credential_in_keychain"], false);
+    assert_eq!(v["session"], "none");
 }
 
 #[test]
