@@ -74,6 +74,11 @@ impl Mock {
         self.state.lock().unwrap().jwt.clear();
     }
 
+    /// The site takes the same session again, as after a passing hiccup.
+    pub fn restore_session(&self) {
+        self.state.lock().unwrap().jwt = JWT.into();
+    }
+
     /// The person closes the window without signing in.
     pub fn fail_sign_in(&self) {
         self.state.lock().unwrap().sign_in_fails = true;

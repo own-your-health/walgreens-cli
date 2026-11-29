@@ -191,6 +191,36 @@ fn a_server_error_neither_clears_a_refusal_nor_counts_as_use() {
 }
 
 #[test]
+fn a_read_that_goes_through_clears_a_refusal_and_counts_as_use() {
+    // Through the account page's token (POST reads) and through a JSON
+    // answer alone (a GET that never loads the page).
+    let reads: [&[&str]; 2] = [
+        &["patients", "list", "--profile", "home"],
+        &[
+            "-q",
+            "api",
+            "GET",
+            "/rx-settings/svc/serverDateTime",
+            "--profile",
+            "home",
+        ],
+    ];
+    for read in reads {
+        let w = World::signed_in();
+        assert!(w.json(&["auth", "status"])["used_at"].is_null());
+        w.mock.end_session();
+        w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+        assert_eq!(w.json(&["auth", "status"])["session"], "ended");
+        w.mock.restore_session();
+        w.cmd().args(read).assert().success();
+        let s = w.json(&["auth", "status"]);
+        assert_eq!(s["session"], "stored", "{read:?}: {s}");
+        assert!(s["refused_at"].is_null(), "{read:?}: {s}");
+        assert!(s["used_at"].is_string(), "{read:?}: {s}");
+    }
+}
+
+#[test]
 fn a_200_page_without_the_token_is_not_a_use() {
     let w = World::signed_in();
     w.mock.end_session();
