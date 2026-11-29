@@ -161,6 +161,36 @@ fn a_check_that_says_nothing_opens_no_window() {
 }
 
 #[test]
+fn a_sign_in_that_does_not_finish_leaves_the_session_ended() {
+    let w = World::signed_in();
+    assert_eq!(w.json(&["auth", "status"])["session"], "stored");
+    w.mock.end_session();
+    w.mock.fail_sign_in();
+    w.cmd().args(["auth", "login", "--profile", "home"]).assert().code(3);
+    let s = w.json(&["auth", "status"]);
+    assert_eq!(s["session"], "ended", "{s}");
+    assert_eq!(s["authenticated"], false);
+}
+
+#[test]
+fn a_server_error_neither_clears_a_refusal_nor_counts_as_use() {
+    let w = World::signed_in();
+    w.mock.end_session();
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    let before = w.json(&["auth", "status"]);
+    assert_eq!(before["session"], "ended");
+    w.mock.outage(Some(503));
+    w.cmd().args(["patients", "list", "--profile", "home"]).assert().code(5);
+    let after = w.json(&["auth", "status"]);
+    assert_eq!(after["session"], "ended", "{after}");
+    assert_eq!(after["used_at"], before["used_at"]);
+    // The cookie the 503 set is kept: the next read sends it.
+    w.mock.outage(None);
+    w.cmd().args(["patients", "list", "--profile", "home"]).assert().code(3);
+    assert!(w.mock.last_cookie().contains("bm_sv=example-bm-3"));
+}
+
+#[test]
 fn a_kept_session_keeps_the_cookies_its_check_got() {
     let w = World::signed_in();
     w.json(&["auth", "login"]);

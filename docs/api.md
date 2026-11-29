@@ -113,7 +113,10 @@ minutes have passed since its last use. It sends no request to find out.
 | `unreadable` | false | an entry is stored that this walgreens cannot read: `auth logout`, then sign in |
 
 `used_at` moves only when a read goes through; a refused read sets
-`refused_at` instead, and a new sign-in clears it. It also carries
+`refused_at` instead, and so does an `auth login` whose check finds the
+stored session signed out. It is cleared by a new sign-in, by a later read
+that goes through, or by `auth login` finding the stored session still
+signed in. A rate limit or a server error changes neither. It also carries
 `signed_in_at`, `used_at`, `refused_at`, `minutes_since_use`,
 `likely_ended`, `renews_itself` (always false) and `browser_profile`
 (whether the kept Chrome profile exists).

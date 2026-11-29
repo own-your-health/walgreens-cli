@@ -40,6 +40,10 @@ pub struct State {
     pub immunizations_broken: bool,
     /// The account's profile answers this status instead.
     pub user_info_status: Option<u16>,
+    /// The browser sign-in ends with no sign-in cookie.
+    pub sign_in_fails: bool,
+    /// Every read answers this status, and rotates bm_sv.
+    pub outage: Option<u16>,
 }
 
 pub struct Mock {
@@ -66,6 +70,16 @@ impl Mock {
     /// The session ends, as the site's do after 10 to 30 minutes.
     pub fn end_session(&self) {
         self.state.lock().unwrap().jwt.clear();
+    }
+
+    /// The person closes the window without signing in.
+    pub fn fail_sign_in(&self) {
+        self.state.lock().unwrap().sign_in_fails = true;
+    }
+
+    /// Every read answers `status` (a 503, say) and sets a cookie.
+    pub fn outage(&self, status: Option<u16>) {
+        self.state.lock().unwrap().outage = status;
     }
 
     pub fn block(&self) {
@@ -245,6 +259,9 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
     let mut s = state.lock().unwrap();
     if p == "/__test/browser-sign-in" {
         s.sign_ins += 1;
+        if s.sign_in_fails {
+            return json_resp(200, "{}");
+        }
         s.jwt = JWT.into();
         let mut r = json_resp(200, "{}");
         for c in [
@@ -267,6 +284,12 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
         };
     }
     s.last_cookie = req.header("Cookie").unwrap_or("").to_string();
+    if let Some(status) = s.outage {
+        let mut r = json_resp(status, "{}");
+        r.headers
+            .push(("Set-Cookie".into(), "bm_sv=example-bm-3; Path=/".into()));
+        return r;
+    }
     let signed_in = !s.jwt.is_empty() && cookie(req, "jwt").as_deref() == Some(s.jwt.as_str());
     if p == "/youraccount/default.jsp" {
         if !signed_in {

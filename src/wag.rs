@@ -31,9 +31,8 @@ pub struct Reader {
     http: Client,
     pub endpoints: Endpoints,
     csrf: Option<Secret>,
-    /// Whether the vault entry is behind: new cookies, or not yet marked used
-    /// this run.
-    dirty: bool,
+    /// Whether this run has already stamped `used_at`.
+    marked_used: bool,
 }
 
 impl Reader {
@@ -48,7 +47,7 @@ impl Reader {
             http,
             endpoints: Endpoints::current()?,
             csrf: None,
-            dirty: true,
+            marked_used: false,
         })
     }
 
@@ -78,15 +77,24 @@ impl Reader {
             .header("Origin", site)
             .header("Referer", format!("{site}{referer}"));
         let a = self.http.send(req)?;
-        if self.login.jar.absorb(&a.cookies) {
-            self.dirty = true;
-        }
+        let changed = self.login.jar.absorb(&a.cookies);
         if a.status == 401 || signed_out_redirect(&a) {
             // Keep what the answer set, but a refused read is not a use.
             self.login.refused_at = Some(crate::time::now_rfc3339());
             self.store.put(&self.profile, &self.login)?;
-            self.dirty = false;
             return Err(self.ended());
+        }
+        if a.ok() {
+            if changed || !self.marked_used {
+                self.login.used_at = Some(crate::time::now_rfc3339());
+                self.login.refused_at = None;
+                self.store.put(&self.profile, &self.login)?;
+                self.marked_used = true;
+            }
+        } else if changed {
+            // A rate limit or a server error says nothing about the session:
+            // keep the cookies, leave used_at and refused_at as they were.
+            self.store.put(&self.profile, &self.login)?;
         }
         if a.status == 403 && a.text().contains("Access Denied") {
             return Err(CliError::Upstream(
@@ -95,18 +103,7 @@ impl Reader {
             .because(Reason::ClientBlocked)
             .with_remedy("wait and read again later; do not sign in again for it (docs/api.md, \"Traps\")"));
         }
-        self.save()?;
         Ok(a)
-    }
-
-    fn save(&mut self) -> Result<(), CliError> {
-        if self.dirty {
-            self.login.used_at = Some(crate::time::now_rfc3339());
-            self.login.refused_at = None;
-            self.store.put(&self.profile, &self.login)?;
-            self.dirty = false;
-        }
-        Ok(())
     }
 
     /// The CSRF token: `<meta name="_csrf" content="...">` in the account

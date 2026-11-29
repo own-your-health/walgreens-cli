@@ -61,7 +61,15 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
                 }
                 return Ok(());
             }
-            crate::wag::Probe::SignedOut(_) => {}
+            crate::wag::Probe::SignedOut(_) => {
+                // Record what the check saw before the window opens, so that
+                // a sign-in that does not finish leaves `ended`, not `stored`.
+                // The entry is reloaded: the stored cookies stay as they were.
+                if let Ok(Some(mut kept)) = store.get(profile) {
+                    kept.refused_at = Some(crate::time::now_rfc3339());
+                    store.put(profile, &kept)?;
+                }
+            }
             crate::wag::Probe::Inconclusive { reason, .. } => {
                 return Err(CliError::Upstream(format!(
                     "could not tell whether the stored session still works: {reason}"
@@ -117,7 +125,8 @@ fn minutes_since(at: &str) -> Option<u64> {
 }
 
 /// `auth status --json`'s `session`: what the vault holds for the profile,
-/// judged by time alone.
+/// judged without a request: by its age and by whether the site refused it
+/// on a read.
 ///
 /// - `none`: nothing is stored;
 /// - `stored`: a session is stored and was used within the last
