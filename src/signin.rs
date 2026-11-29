@@ -1,0 +1,108 @@
+//! The sign-in hand-off: the one seam between `auth login` and the browser.
+//!
+//! Walgreens' sign-in is behind Akamai's bot manager, which refuses it from
+//! an HTTP client and has refused it in a Chrome with a debugging port
+//! (docs/api.md, "Signing in"). So the person signs in by hand in a plain
+//! Chrome window, in a Chrome profile walgreens keeps for the login, and
+//! walgreens takes the session's cookies once it exists. walgreens never
+//! sees the password and never fills the form.
+//!
+//! [`for_endpoints`] picks the implementation: the browser for the real
+//! site, and for the tests' loopback site a stand-in that asks the mock for
+//! the cookies a browser would have been given.
+
+use std::time::Duration;
+
+use pk_cli_config::profile::ProfileName;
+use pk_cli_core::{CliError, Reason};
+
+use crate::cli::BIN;
+use crate::http::{Client, Endpoints, Request};
+use crate::session::Jar;
+
+/// The cookie the site's sign-in sets, and that a signed-in jar holds.
+pub const SIGNED_IN_COOKIE: &str = "jwt";
+/// The cookie domain whose cookies are the session.
+pub const COOKIE_DOMAIN: &str = "walgreens.com";
+/// Where the person signs in.
+pub const LOGIN_URL: &str = "https://www.walgreens.com/login.jsp";
+
+/// What a sign-in hands over: the session's cookies and the browser's
+/// User-Agent.
+pub struct Signed {
+    pub jar: Jar,
+    pub user_agent: Option<String>,
+}
+
+pub trait SignIn {
+    /// One sign-in, by the person, for `profile`. Never retried: a refused
+    /// sign-in raises the bot manager's risk score.
+    fn sign_in(&self, profile: &ProfileName, timeout: Duration, quiet: bool) -> Result<Signed, CliError>;
+}
+
+/// The sign-in for these endpoints.
+pub fn for_endpoints(endpoints: &Endpoints) -> Box<dyn SignIn> {
+    if endpoints.is_test() {
+        Box::new(TestSite {
+            site: endpoints.site.clone(),
+        })
+    } else {
+        Box::new(Browser)
+    }
+}
+
+/// The Chrome profile kept for a login: its name under walgreens's data
+/// directory (`pk_cli_browser::Launch::profile_name`).
+pub fn browser_profile(profile: &ProfileName) -> String {
+    profile.as_str().to_string()
+}
+
+/// Remove the login's Chrome profile (`auth logout`, `profiles remove`).
+/// Whether there was one. A test run never touches the real one.
+pub fn forget_browser_profile(profile: &ProfileName) -> Result<bool, CliError> {
+    if crate::session::hermetic() {
+        return Ok(false);
+    }
+    pk_cli_browser::forget_named_profile(BIN, &browser_profile(profile))
+        .map_err(|e| CliError::Other(format!("removing the Chrome profile: {e}")))
+}
+
+/// Whether the login's Chrome profile exists.
+pub fn browser_profile_exists(profile: &ProfileName) -> bool {
+    !crate::session::hermetic() && pk_cli_browser::named_profile_exists(BIN, &browser_profile(profile)).unwrap_or(false)
+}
+
+/// The hand-off in Chrome.
+struct Browser;
+
+impl SignIn for Browser {
+    fn sign_in(&self, _profile: &ProfileName, _timeout: Duration, _quiet: bool) -> Result<Signed, CliError> {
+        Err(CliError::Other(
+            "this walgreens build has no browser sign-in yet; install a release that has one".into(),
+        ))
+    }
+}
+
+/// The tests' site: its `/__test/browser-sign-in` answers with the cookies
+/// the person's browser would hold after signing in.
+struct TestSite {
+    site: String,
+}
+
+impl SignIn for TestSite {
+    fn sign_in(&self, _profile: &ProfileName, _timeout: Duration, _quiet: bool) -> Result<Signed, CliError> {
+        let url = format!("{}/__test/browser-sign-in", self.site);
+        let a = Client::new(None)?.send(Request::get(&url))?;
+        let mut jar = Jar::new();
+        jar.absorb(&a.cookies);
+        confirm(jar, None)
+    }
+}
+
+/// A capture is a sign-in only when it holds the sign-in cookie.
+pub fn confirm(jar: Jar, user_agent: Option<String>) -> Result<Signed, CliError> {
+    if !jar.contains(SIGNED_IN_COOKIE) {
+        return Err(CliError::Auth("the browser holds no Walgreens sign-in".into()).because(Reason::NoCredential));
+    }
+    Ok(Signed { jar, user_agent })
+}

@@ -1,0 +1,27 @@
+{
+  "basicProfile": {
+    "login": "alex@example.com",
+    "email": "alex@example.com",
+    "firstName": "Alex",
+    "lastName": "Example",
+    "dateOfBirth": "01/01/1990",
+    "homeAddress": {
+      "street1": "100 Example St",
+      "city": "Exampleton",
+      "state": "EX",
+      "zipCode": "00001",
+      "isValidated": true
+    },
+    "phone": [{"number": "5550100001", "type": "mobile"}],
+    "gender": "F",
+    "memberSince": "2020",
+    "userType": "RX",
+    "storeInfo": {"regStore": "00001"},
+    "registrationDate": "01/01/2020",
+    "createdUser": "WEB",
+    "programs": []
+  },
+  "regType": "RX",
+  "profileId": "0000001",
+  "acctStatus": "ACTIVE"
+}

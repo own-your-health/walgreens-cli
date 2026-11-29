@@ -1,0 +1,77 @@
+{
+  "lastName": "Example",
+  "firstName": "Alex",
+  "gender": "F",
+  "phoneNumber": "5550100001",
+  "dob": "01/01/1990",
+  "genericsSavedAmount": "$0.00",
+  "insuranceSavedAmount": "$80.00",
+  "moreGenericsSavedAmount": "$0.00",
+  "totalAmount": "$35.00",
+  "store": {
+    "address": {"city": "Exampleton", "zip": "00001", "state": "EX", "street": "200 Example St"},
+    "phone": "5550100002"
+  },
+  "address": {"city": "Exampleton", "zip": "00001", "state": "EX", "street": "100 Example St"},
+  "rxRecords": [
+    {
+      "drugImageUrl": "",
+      "drugName": "EXAMPLEDRUG 10MG TABLET",
+      "fillDate": "03/01/2025",
+      "insuranceSavings": "$40.00",
+      "ndcNumber": "00000000001",
+      "pharmacist": "Pat Example",
+      "prescriptionType": "Retail",
+      "price": "$10.00",
+      "hideNudge": false,
+      "quantity": "30",
+      "rxNumber": "0000001-00001",
+      "prescriber": {"firstName": "Sam", "lastName": "Example"},
+      "insurance": {"claimRefNumber": "000000000000001", "plan": "Example Plan"}
+    },
+    {
+      "drugImageUrl": "",
+      "drugName": "EXAMPLEDRUG 10MG TABLET",
+      "fillDate": "02/01/2025",
+      "insuranceSavings": "$40.00",
+      "ndcNumber": "00000000001",
+      "pharmacist": "Pat Example",
+      "prescriptionType": "Retail",
+      "price": "$25.00",
+      "hideNudge": false,
+      "quantity": "30",
+      "rxNumber": "0000001-00001",
+      "prescriber": {"firstName": "Sam", "lastName": "Example"},
+      "insurance": {"claimRefNumber": "000000000000002", "plan": "Example Plan"}
+    },
+    {
+      "drugImageUrl": "",
+      "drugName": "EXAMPLECREAM 1% CREAM",
+      "fillDate": "01/15/2025",
+      "insuranceSavings": "$0.00",
+      "ndcNumber": "00000-0000-02",
+      "pharmacist": "Robin Example",
+      "prescriptionType": "Retail",
+      "price": "$0.00",
+      "hideNudge": false,
+      "quantity": "30 GM",
+      "rxNumber": "0000002-00001",
+      "prescriber": {"firstName": "Robin", "lastName": "Example"},
+      "insurance": {"claimRefNumber": "000000000000003", "plan": "Example Plan"}
+    }
+  ],
+  "filter": {
+    "startDate": "",
+    "endDate": "",
+    "dateRetained": false,
+    "sortName": "filldate",
+    "sortOrder": "descending",
+    "currentDate": "06/01/2025"
+  },
+  "pageFilter": {
+    "prescriptionType": [{"name": "Retail", "count": 3}],
+    "prescriber": [{"name": "Sam Example", "count": 2}, {"name": "Robin Example", "count": 1}]
+  },
+  "ememberId": "0000001",
+  "messages": []
+}

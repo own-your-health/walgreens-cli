@@ -1,0 +1,263 @@
+//! `auth login`, `auth status`, `auth logout`, `auth reset`, and `api`.
+
+use std::time::Duration;
+
+use pk_cli_auth::{AuthLogin, AuthMethod, AuthStatus};
+use pk_cli_config::profile::ProfileName;
+use pk_cli_core::{output, CliError, Reason};
+use serde_json::{json, Value};
+
+use crate::cli::{LoginCmd, BIN};
+use crate::http::Endpoints;
+use crate::session::{Login, LoginStore};
+use crate::wag::Reader;
+
+/// How long a session lasts outside the browser, at most, as measured
+/// (docs/api.md, "How long a session lasts"): after this, `auth status`
+/// says it has likely ended.
+pub const SESSION_MINUTES: u64 = 30;
+
+// ----------------------------------------------------------------- login
+
+pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliError> {
+    if cmd.timeout == 0 {
+        return Err(CliError::Usage("--timeout must be at least 1 second".into()));
+    }
+    let store = LoginStore::open()?;
+    let endpoints = Endpoints::current()?;
+    let signed = crate::signin::for_endpoints(&endpoints).sign_in(profile, Duration::from_secs(cmd.timeout), quiet)?;
+    let now = crate::time::now_rfc3339();
+    let cookies = signed.jar.len();
+    store.put(
+        profile,
+        &Login {
+            jar: signed.jar,
+            user_agent: signed.user_agent,
+            signed_in_at: Some(now.clone()),
+            used_at: None,
+        },
+    )?;
+    if !quiet {
+        eprintln!(
+            "signed in; the session ({cookies} cookies) is stored for profile `{profile}`. It lasts about 10 to 30 \
+             minutes outside the browser: export now."
+        );
+    }
+    if json {
+        let mut v = AuthLogin::stored(true).to_json();
+        v["signed_in_at"] = json!(now);
+        output::json(&v);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- status
+
+/// Minutes from an RFC 3339 UTC time to now, when it parses.
+fn minutes_since(at: &str) -> Option<u64> {
+    let secs = crate::time::parse_rfc3339(at)?;
+    let now = i64::try_from(crate::time::now()).ok()?;
+    u64::try_from(now - secs).ok().map(|s| s / 60)
+}
+
+/// `auth status`: local facts only, no request.
+pub fn status(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliError> {
+    let store = LoginStore::open()?;
+    let (stored, login) = match store.get(profile) {
+        Ok(l) => (l.is_some(), l),
+        Err(e) if e.reason() == Some(Reason::CredentialUnreadable) => {
+            if !quiet {
+                eprintln!("warning: {}", e.message());
+            }
+            (true, None)
+        }
+        Err(e) => return Err(e),
+    };
+    let signed_in_at = login.as_ref().and_then(|l| l.signed_in_at.clone());
+    let used_at = login.as_ref().and_then(|l| l.used_at.clone());
+    // The session's age counts from its last use: each read that goes
+    // through is the site seeing it alive.
+    let age = used_at.as_deref().or(signed_in_at.as_deref()).and_then(minutes_since);
+    let likely_ended = age.is_some_and(|m| m >= SESSION_MINUTES);
+    let mut status = AuthStatus::new(true, login.is_some() && !likely_ended, AuthMethod::BrowserSession);
+    status.account = Some(profile.to_string());
+    status.credential_in_keychain = Some(stored);
+    let browser_profile = crate::signin::browser_profile_exists(profile);
+    if json {
+        let mut v = status.to_json();
+        v["signed_in_at"] = json!(signed_in_at);
+        v["used_at"] = json!(used_at);
+        v["minutes_since_use"] = json!(age);
+        v["likely_ended"] = json!(login.is_some() && likely_ended);
+        v["renews_itself"] = json!(false);
+        v["browser_profile"] = json!(browser_profile);
+        output::json(&v);
+    } else {
+        status.render();
+        if let Some(at) = &signed_in_at {
+            println!("Signed in:     {at}");
+        }
+        if let Some(at) = &used_at {
+            println!("Last read:     {at}");
+        }
+        if login.is_some() {
+            if likely_ended {
+                println!(
+                    "Session:       likely ended (over {SESSION_MINUTES} minutes); `{BIN} auth login --profile \
+                     {profile}`"
+                );
+            } else {
+                println!("Session:       lasts about 10 to 30 minutes outside the browser; not renewed");
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- logout
+
+pub fn logout(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliError> {
+    let removed = LoginStore::open()?.delete(profile)?;
+    let browser = crate::signin::forget_browser_profile(profile)?;
+    if json {
+        output::json(&json!({
+            "schema": "auth-logout/v1",
+            "session_removed": removed,
+            "browser_profile_removed": browser,
+        }));
+    } else if !quiet {
+        let what = match (removed, browser) {
+            (true, true) => "removed the session and the Chrome profile",
+            (true, false) => "removed the session",
+            (false, true) => "removed the Chrome profile",
+            (false, false) => "nothing was stored",
+        };
+        eprintln!("{what} for profile `{profile}`");
+    }
+    Ok(())
+}
+
+/// The profile's session and Chrome profile, removed (`profiles remove`).
+/// Whether there was a session.
+pub fn forget_profile(profile: &ProfileName) -> Result<bool, CliError> {
+    let removed = LoginStore::open()?.delete(profile)?;
+    crate::signin::forget_browser_profile(profile)?;
+    Ok(removed)
+}
+
+pub fn reset(force: bool, interactive: bool, json: bool, quiet: bool) -> Result<(), CliError> {
+    pk_cli_core::confirm::require_confirmable(force, interactive, "remove every stored session")?;
+    pk_cli_core::confirm::confirm(
+        force,
+        "Remove every stored session and the vault's key from the keychain?",
+    )?;
+    let removed = LoginStore::open()?.clear()?;
+    if json {
+        output::json(&json!({ "schema": "auth-reset/v1", "removed": removed }));
+    } else if !quiet {
+        eprintln!("removed {removed} stored session(s) and the vault's key");
+    }
+    Ok(())
+}
+
+// ------------------------------------------------------------------- api
+
+/// The reads `api` sends: the method and the path without its query, as
+/// docs/api.md lists them. Every one only reads.
+pub const API_READS: &[(&str, &str)] = &[
+    ("POST", "/account/userInfo"),
+    ("POST", "/familymgmt/members/membersinfo"),
+    ("POST", "/familymgmt/members/fullaccess"),
+    ("POST", "/rx-settings/printrx/load"),
+    ("GET", "/rx-settings/svc/serverDateTime"),
+    ("GET", "/hcimmunizationrecordsvc/svc/v1/vaccineHistory"),
+    ("POST", "/hcimmunizationrecordsvc/svc/v1/recommendations"),
+    ("POST", "/hcimmunizationrecordsvc/svc/v1/immunizationservices"),
+];
+
+/// The read `method path` names, checked before the vault is opened.
+pub fn check_api(method: &str, path: &str, body: Option<&str>) -> Result<(&'static str, Option<Value>), CliError> {
+    let m = method.to_ascii_uppercase();
+    let bare = path.split('?').next().unwrap_or("");
+    let Some((m, _)) = API_READS.iter().find(|(rm, rp)| *rm == m && *rp == bare) else {
+        let list: Vec<String> = API_READS.iter().map(|(m, p)| format!("{m} {p}")).collect();
+        return Err(CliError::Usage(format!(
+            "`{method} {bare}` is not one of the reads walgreens sends: {}",
+            list.join(", ")
+        )));
+    };
+    let body = match (*m, body) {
+        ("GET", Some(_)) => return Err(CliError::Usage("a GET takes no --body".into())),
+        ("GET", None) => None,
+        (_, Some(b)) => {
+            Some(serde_json::from_str::<Value>(b).map_err(|_| CliError::Usage("--body is not JSON".into()))?)
+        }
+        (_, None) => Some(json!({})),
+    };
+    Ok((m, body))
+}
+
+/// `api`: the answer's body on stdout or to a file, its status and type on
+/// stderr.
+pub fn api(
+    reader: &mut Reader,
+    path: &str,
+    body: Option<&Value>,
+    out: Option<&std::path::Path>,
+    quiet: bool,
+) -> Result<(), CliError> {
+    let a = match body {
+        Some(b) => reader.post(path, b, "/")?,
+        None => reader.get(path, "/")?,
+    };
+    if !quiet {
+        eprintln!(
+            "{} {} ({} bytes)",
+            a.status,
+            a.content_type.as_deref().unwrap_or("no type"),
+            a.body.len()
+        );
+    }
+    match out {
+        Some(p) => crate::fsutil::write_private(p, &a.body)?,
+        None => {
+            use std::io::Write;
+            std::io::stdout()
+                .write_all(&a.body)
+                .map_err(|e| CliError::Other(format!("writing stdout: {e}")))?;
+        }
+    }
+    if a.status >= 400 {
+        return Err(CliError::Upstream(format!("walgreens.com answered {}", a.status)));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_sends_only_the_listed_reads() {
+        assert_eq!(check_api("post", "/account/userInfo", None).unwrap().0, "POST");
+        assert_eq!(
+            check_api(
+                "GET",
+                "/hcimmunizationrecordsvc/svc/v1/vaccineHistory?source=immhist",
+                None
+            )
+            .unwrap()
+            .1,
+            None
+        );
+        for (m, p) in [
+            ("GET", "/account/userInfo"),
+            ("POST", "/profile/v1/login"),
+            ("DELETE", "/x"),
+        ] {
+            assert_eq!(check_api(m, p, None).err().unwrap().exit_code(), 2, "{m} {p}");
+        }
+        assert!(check_api("POST", "/account/userInfo", Some("not json")).is_err());
+        assert!(check_api("GET", "/rx-settings/svc/serverDateTime", Some("{}")).is_err());
+    }
+}

@@ -1,0 +1,172 @@
+# How walgreens reads a Walgreens account
+
+Walgreens publishes no patient-access API. walgreens.com's pages request
+their records as JSON from the site itself. walgreens sends those same
+requests, with the same headers, and no others. Everything here is the
+site's own requests, as its pages send them, written down in November
+2026.
+
+Every request goes to `https://www.walgreens.com`. The sign-in page is for
+customers ("Your Account"). Pharmacy staff do not sign in there.
+
+## Signing in
+
+The browser signs in with `POST /profile/v1/login` and a JSON body of the
+user name and password. It sends a `deviceinfo` header, a FingerprintJS
+result as JSON, and `x-xsrf-token`. The answer sets the session's cookies,
+among them `jwt`, `profileId`, `2fa_v2`, `myWagId`, `sysId`,
+`encLoyaltyId` and `FirstName`. The login bundle also names
+`/profile/v1/sendCode`, `/profile/v1/validate/pincode`,
+`/profile/v1/authenticate`, `/profile/v1/checkAccount` and
+`/profile/v1/retrieveUser`, for the code step and account recovery. These
+were not observed.
+
+The sign-in is behind Akamai's bot manager (`_abck`, `bm_sz`, `ak_bmsc`,
+`bm_*` cookies). What was observed:
+
+| Where the sign-in ran | Sign-ins | Refused |
+|---|---|---|
+| An HTTP client | 1 | 1 (403 `Access Denied`, before any password check) |
+| Chrome with `--remote-debugging-port` | 3 | 2 |
+| Chrome without a debugging port | 3 | 0 |
+
+A refused attempt seems to raise the account's risk score: the refusal
+right after the HTTP attempt was in a window that otherwise worked. So
+walgreens never signs in itself. `auth login` hands the sign-in to the
+person:
+
+1. Chrome opens on `/login.jsp` in a Chrome profile walgreens keeps for the
+   login, with no debugging port and no automation flags. The profile
+   restores its last session on start
+   (`session.restore_on_startup = 1`), so the session-only cookies survive
+   a restart.
+2. The person signs in and quits Chrome (⌘Q). A quit by `SIGINT` saves the
+   session; `SIGTERM` records a crash and loses it.
+3. walgreens reopens the profile with a debugging port and no URL, so the
+   session restores, reads the cookies for `walgreens.com` over CDP, and
+   closes Chrome with `Browser.close`.
+4. The cookies and Chrome's User-Agent go into the vault. A jar without
+   `jwt` is not a sign-in (exit 3).
+
+The browser-explore plugin's `browser-handoff` skill describes the
+technique.
+
+## How long a session lasts
+
+Many of the site's cookies are session-only, and `jwt` and
+`session_id` are among them. Used only from HTTP, keeping every
+`Set-Cookie` the answers send and reading `/account/userInfo` every 10
+minutes, a session ended after 10 to 30 minutes in two runs: one answered
+401 at 20 minutes, the other ended between 20 and 30.
+
+walgreens does not keep a session alive. The site's own pages call
+`POST /login/token/refresh`, which was not tried from HTTP. Sign in just
+before an export: `auth login` and the reads that follow run within the
+same few minutes. `auth status` says a session has likely ended once 30
+minutes have passed since its last use. It sends no request to find out.
+
+## Reading
+
+Every read carries:
+
+- every cookie of the jar, in `Cookie`;
+- the browser's `User-Agent`;
+- `Origin: https://www.walgreens.com` and a `Referer` on the site.
+
+A POST also carries `X-XSRF-TOKEN`. Its value is the `content` of
+`<meta name="_csrf">` in a signed-in page's HTML. walgreens reads it from
+`GET /youraccount/default.jsp` once per run. The header's name is in
+`<meta name="_csrfHeader">`. The `XSRF-TOKEN` cookie is `httponly`, and its
+value is not the header's: a read that sends it is answered 401. The
+`usersessionid` header is the `session_id` cookie. The pages send it, and
+reads work without it. walgreens sends it when the jar has the cookie.
+
+A signed-out read is answered `302` to `/login.jsp`, or `401`. walgreens
+exits 3 with `walgreens auth login --profile <NAME>` as the remedy. Cookies
+the answers set go back into the vault.
+
+| Request | Answer | Used for |
+|---|---|---|
+| `POST /account/userInfo` `{}` | `basicProfile` (`firstName`, `lastName`, `dateOfBirth`, `gender`, `email`, `homeAddress`, `phone[]`, `storeInfo`, …), `profileId`, `regType`, `acctStatus` | the account holder |
+| `POST /familymgmt/members/membersinfo` `{"psmRequired": true, "pendingInvitations": true}` | `adminProfiles[]` (`firstName`, `lastName`, `profileId`, `emailId`), `messages[]` | not used: family members |
+| `POST /familymgmt/members/fullaccess` `{}` | the same shape | not used |
+| `POST /rx-settings/printrx/load` | see below | the fills |
+| `GET /rx-settings/svc/serverDateTime` | `serverDateTime` | not used |
+| `GET /hcimmunizationrecordsvc/svc/v1/vaccineHistory?source=immhist&meId=<id>` | `history[]` | the immunizations |
+| `POST /hcimmunizationrecordsvc/svc/v1/recommendations` `{meId, dob}` | not shaped | not used |
+| `POST /hcimmunizationrecordsvc/svc/v1/immunizationservices` `{meId}` | not shaped | not used |
+
+`walgreens api <METHOD> <PATH>` sends any of these and nothing else.
+
+### Prescription records
+
+The "Prescription records" page (`/rx-settings/printrx`) sends this body,
+with these values exactly:
+
+```json
+{"filter": {"startDate": "MM/DD/YYYY", "endDate": "MM/DD/YYYY",
+  "dateRetained": false, "sortName": "filldate", "sortOrder": "descending",
+  "switchFamilyMemeber": false,
+  "filterBy": {"prescriber": ["All"], "prescriptionType": ["All"]}}}
+```
+
+The page sends empty dates by default. walgreens sends the 24 months the
+site keeps online, to today, or the range `--since` and `--until` give.
+
+The answer holds:
+
+- the account holder: `firstName`, `lastName`, `gender`, `dob`,
+  `phoneNumber`, `address`;
+- `store` (`address`, `phone`);
+- totals: `genericsSavedAmount`, `insuranceSavedAmount`,
+  `moreGenericsSavedAmount`, `totalAmount`;
+- `filter` (with `currentDate`), `pageFilter` (`prescriptionType[]` and
+  `prescriber[]`, each `{name, count}`), `ememberId`, `messages[]`;
+- `rxRecords[]`, one per fill: `rxNumber`, `fillDate` (`MM/DD/YYYY`),
+  `drugName`, `ndcNumber`, `quantity`, `prescriptionType`, `price` ("Paid"),
+  `insuranceSavings` ("Insurance saved you"), `pharmacist`,
+  `prescriber{firstName, lastName}`, `insurance{plan, claimRefNumber}`,
+  `drugImageUrl` and `hideNudge`.
+
+A fill has no fill number and no store of its own. The answer's `store`
+is the account's store, not necessarily the one that filled each
+prescription, so walgreens does not attribute fills to it.
+
+### Immunizations
+
+`vaccineHistory` answers `meId{$eq}`, `source{$eq}`, and `history[]`:
+`vaccineName`, `dateReceived`, `provider`, `sourceSystem`, `IRID` (a
+number), `wagServiceName`, `digitalVaxCode`, and `address` (`line1`,
+`line2`, `city`, `state`, `zip`, `country`, `intersection`, `storeNumber`,
+`phoneNumber`).
+
+The page's `meId` is in `/account/userInfo`'s answer. Which field holds it
+was not recorded. walgreens takes a field named `meId` anywhere in that
+answer, and `profileId` when there is none. If immunizations come back
+empty on a real account, check that first:
+`walgreens api POST /account/userInfo --profile <NAME> | jq '[paths | map(tostring) | join(".")]'`
+lists the field names without their values.
+
+## Traps
+
+- **The printrx filter.** Any other value is answered 200 with no
+  `rxRecords` and a message `WAG_E_RXPRINT_006` "System Exception
+  Occurred": `sortName` `fillDate`, `sortOrder` `desc`, or empty `filterBy`
+  arrays. walgreens exits 5 on an answer with no `rxRecords` and an error
+  message.
+- **The CSRF header** is the meta tag's value, never the cookie's.
+- **Akamai at the edge.** A read answered 403 with an `Access Denied` page
+  is the edge refusing this client, not the session (exit 5, reason
+  `client_blocked`). Signing in again does not help and costs a sign-in.
+- **Every answer is personal.** userInfo and printrx carry the holder's
+  address and phone, and printrx each claim's reference number.
+  walgreens's output and records never carry the address, phone, claim
+  reference, member or group numbers.
+
+## Status
+
+Every request in the reading table was observed signed in, in November
+2026, and the userInfo, printrx and vaccineHistory reads were then sent
+outside the browser with the headers this page gives. The browser hand-off
+was run by hand on two accounts. walgreens's own `auth login` has not yet
+been run against the site.

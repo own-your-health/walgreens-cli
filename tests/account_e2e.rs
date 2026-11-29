@@ -1,0 +1,337 @@
+//! Every reading command, end to end against the synthetic walgreens.com
+//! of `support`: the sign-in hand-off, the CSRF token, the three reads,
+//! the records stream, and a session that ends. The vault is a test one
+//! under a temp config directory (`WALGREENS_KEYCHAIN_SERVICE`), so no
+//! keychain item is read, and no browser is opened.
+
+mod support;
+mod support_bin;
+
+use assert_cmd::Command;
+use serde_json::Value;
+use support::Mock;
+
+fn tmp() -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let dir = std::env::temp_dir().join(format!(
+        "walgreens-e2e-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+struct World {
+    mock: Mock,
+    config: std::path::PathBuf,
+}
+
+impl World {
+    fn new() -> World {
+        let w = World {
+            mock: Mock::start(),
+            config: tmp(),
+        };
+        w.cmd().args(["-q", "profiles", "add", "home"]).assert().success();
+        w
+    }
+
+    fn cmd(&self) -> Command {
+        let mut c = support_bin::command();
+        c.env("WALGREENS_KEYCHAIN_SERVICE", "piekstra.walgreens.hermetic-tests")
+            .env("XDG_CONFIG_HOME", &self.config)
+            .env("WALGREENS_TEST_ROOT", &self.mock.root)
+            .env_remove("WALGREENS_PROFILE")
+            .env_remove("NO_COLOR");
+        c
+    }
+
+    fn signed_in() -> World {
+        let w = World::new();
+        w.cmd()
+            .args(["-q", "auth", "login", "--profile", "home"])
+            .assert()
+            .success();
+        w
+    }
+
+    fn json(&self, args: &[&str]) -> Value {
+        let out = self
+            .cmd()
+            .args(args)
+            .args(["--profile", "home", "--json"])
+            .assert()
+            .success();
+        serde_json::from_slice(&out.get_output().stdout).unwrap()
+    }
+
+    fn patient(&self) -> String {
+        self.json(&["patients", "list"])["items"][0]["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    }
+
+    fn stream(&self) -> Vec<Value> {
+        let patient = self.patient();
+        let out = self
+            .cmd()
+            .args([
+                "-q",
+                "records",
+                "export",
+                "--profile",
+                "home",
+                "--patient",
+                &patient,
+                "--ndjson",
+            ])
+            .assert()
+            .success();
+        lines(&out.get_output().stdout)
+    }
+}
+
+fn lines(out: &[u8]) -> Vec<Value> {
+    String::from_utf8_lossy(out)
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+fn of_type<'a>(lines: &'a [Value], t: &str) -> Vec<&'a Value> {
+    lines.iter().filter(|l| l["resourceType"] == t).collect()
+}
+
+#[test]
+fn the_sign_in_is_kept_and_reported() {
+    let w = World::signed_in();
+    assert_eq!(w.mock.sign_ins(), 1);
+    let s = w.json(&["auth", "status"]);
+    assert_eq!(s["schema"], "auth-status/v1");
+    assert_eq!(s["authenticated"], true);
+    assert_eq!(s["method"], "browser-session");
+    assert_eq!(s["likely_ended"], false);
+    assert_eq!(s["renews_itself"], false);
+    assert!(s["signed_in_at"].is_string());
+    // A second sign-in replaces the first.
+    w.cmd()
+        .args(["-q", "auth", "login", "--profile", "home"])
+        .assert()
+        .success();
+    assert_eq!(w.mock.sign_ins(), 2);
+}
+
+#[test]
+fn reads_carry_the_session_and_keep_what_the_site_sets() {
+    let w = World::signed_in();
+    let p = w.json(&["patients", "list"]);
+    assert_eq!(p["schema"], "patient-list/v1");
+    assert_eq!(p["items"].as_array().unwrap().len(), 1);
+    assert_eq!(p["items"][0]["relationship"], "self");
+    // userInfo set a new bot-manager cookie; the next read sends it.
+    w.json(&["fills", "list"]);
+    let cookie = w.mock.last_cookie();
+    assert!(cookie.contains("bm_sv=example-bm-2"), "the rotated cookie is sent");
+    assert!(cookie.contains("jwt=example-jwt"));
+    // The CSRF token is read from the account page once per run.
+    let pages = w
+        .mock
+        .requests()
+        .iter()
+        .filter(|r| r.as_str() == "GET /youraccount/default.jsp")
+        .count();
+    assert_eq!(pages, 2, "one account page per run (two runs)");
+}
+
+#[test]
+fn fills_list_sends_the_pages_filter() {
+    let w = World::signed_in();
+    let f = w.json(&["fills", "list", "--since", "2025-01-01", "--until", "2025-06-30"]);
+    assert_eq!(f["schema"], "fill-list/v1");
+    let items = f["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[0]["fill_date"], "2025-03-01", "newest first");
+    assert_eq!(items[0]["paid"].to_string(), "10.00");
+    assert!(items[2]["paid"].is_null(), "a zero price is no price");
+    let body = &w.mock.printrx_bodies()[0];
+    assert_eq!(body["filter"]["startDate"], "01/01/2025");
+    assert_eq!(body["filter"]["endDate"], "06/30/2025");
+    assert_eq!(body["filter"]["sortName"], "filldate");
+}
+
+#[test]
+fn immunizations_list_uses_the_me_id() {
+    let w = World::signed_in();
+    let i = w.json(&["immunizations", "list"]);
+    assert_eq!(i["schema"], "immunization-list/v1");
+    let items = i["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["date"], "2024-10-01");
+    assert_eq!(items[0]["where"], "Walgreens #00001, Exampleton, EX");
+    assert_eq!(items[1]["where"], "Example Clinic");
+}
+
+#[test]
+fn the_stream_is_the_holders_records() {
+    let w = World::signed_in();
+    let lines = w.stream();
+    assert_eq!(lines[0]["schema"], "records-stream/v1");
+    assert_eq!(lines[0]["method"], "portal");
+    assert!(lines[0]["patient"]["name"].is_null(), "the header names no one");
+    let trailer = lines.last().unwrap();
+    assert_eq!(trailer["complete"], true, "{trailer}");
+    assert_eq!(of_type(&lines, "Patient").len(), 1);
+    let orgs = of_type(&lines, "Organization");
+    assert_eq!(orgs.len(), 2, "Walgreens and the one store");
+    let d = of_type(&lines, "MedicationDispense");
+    assert_eq!(d.len(), 3);
+    let first = d[0];
+    assert_eq!(first["performer"][0]["actor"]["reference"], "Organization/walgreens");
+    assert_eq!(first["contained"][0]["resourceType"], "MedicationRequest");
+    assert_eq!(first["identifier"][0]["system"], "urn:walgreens:rx");
+    assert_ne!(
+        d[0]["id"], d[1]["id"],
+        "two fills of one prescription are two dispenses"
+    );
+    let imm = of_type(&lines, "Immunization");
+    assert_eq!(imm.len(), 2);
+    assert_eq!(imm[0]["performer"][0]["actor"]["reference"], "Organization/store-00001");
+    // What the stream must never carry.
+    let text = lines.iter().map(Value::to_string).collect::<String>();
+    for never in [
+        "000000000000001",
+        "claimRefNumber",
+        "example-jwt",
+        "100 Example St",
+        "5550100001",
+    ] {
+        assert!(!text.contains(never), "the stream carries {never}");
+    }
+}
+
+#[test]
+fn a_stream_to_a_directory_is_for_test_servers() {
+    let w = World::signed_in();
+    let dir = tmp();
+    let patient = w.patient();
+    let out = w
+        .cmd()
+        .args(["records", "export", "--profile", "home", "--patient", &patient, "-o"])
+        .arg(&dir)
+        .arg("--json")
+        .assert()
+        .success();
+    let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(v["schema"], "records-export/v1");
+    assert!(dir.join("records.ndjson").exists());
+}
+
+#[test]
+fn an_unknown_patient_is_exit_4() {
+    let w = World::signed_in();
+    w.cmd()
+        .args([
+            "records",
+            "export",
+            "--profile",
+            "home",
+            "--patient",
+            "w0000",
+            "--ndjson",
+        ])
+        .assert()
+        .code(4);
+}
+
+#[test]
+fn an_ended_session_is_exit_3_with_the_sign_in_as_remedy() {
+    let w = World::signed_in();
+    w.mock.end_session();
+    for args in [vec!["fills", "list"], vec!["patients", "list"]] {
+        let out = w
+            .cmd()
+            .args(&args)
+            .args(["--profile", "home", "--json"])
+            .assert()
+            .code(3);
+        let e: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(
+            e["error"]["remedy"].as_str().unwrap(),
+            "walgreens auth login --profile home",
+            "{e}"
+        );
+    }
+    assert_eq!(w.mock.sign_ins(), 1, "no sign-in without the person");
+}
+
+#[test]
+fn an_edge_block_is_exit_5_and_not_a_sign_in() {
+    let w = World::signed_in();
+    w.mock.block();
+    let out = w
+        .cmd()
+        .args(["fills", "list", "--profile", "home", "--json"])
+        .assert()
+        .code(5);
+    let e: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(e["error"]["reason"], "client_blocked", "{e}");
+}
+
+#[test]
+fn a_broken_read_ends_the_stream_incomplete() {
+    let w = World::signed_in();
+    let patient = w.patient();
+    w.mock.break_immunizations();
+    let out = w
+        .cmd()
+        .args([
+            "-q",
+            "records",
+            "export",
+            "--profile",
+            "home",
+            "--patient",
+            &patient,
+            "--ndjson",
+        ])
+        .assert()
+        .code(5);
+    let lines = lines(&out.get_output().stdout);
+    assert_eq!(lines.last().unwrap()["complete"], false);
+}
+
+#[test]
+fn api_reads_one_listed_read() {
+    let w = World::signed_in();
+    let out = w
+        .cmd()
+        .args(["-q", "api", "POST", "/account/userInfo", "--profile", "home"])
+        .assert()
+        .success();
+    let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(v["profileId"], "0000001");
+    w.cmd()
+        .args([
+            "-q",
+            "api",
+            "GET",
+            "/rx-settings/svc/serverDateTime",
+            "--profile",
+            "home",
+        ])
+        .assert()
+        .success();
+}
+
+#[test]
+fn logout_removes_the_session() {
+    let w = World::signed_in();
+    let v = w.json(&["auth", "logout"]);
+    assert_eq!(v["session_removed"], true);
+    assert_eq!(w.json(&["auth", "status"])["authenticated"], false);
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+}

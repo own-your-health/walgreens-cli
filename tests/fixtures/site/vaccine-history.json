@@ -1,0 +1,46 @@
+{
+  "meId": {"$eq": "0000001"},
+  "source": {"$eq": "immhist"},
+  "history": [
+    {
+      "provider": "Walgreens #00001",
+      "dateReceived": "2024-10-01",
+      "vaccineName": "Example influenza vaccine",
+      "sourceSystem": "Example system",
+      "IRID": 1,
+      "address": {
+        "line1": "200 Example St",
+        "line2": "",
+        "state": "EX",
+        "city": "Exampleton",
+        "country": "US",
+        "zip": "00001",
+        "intersection": "Example St & Sample Ave",
+        "storeNumber": "00001",
+        "phoneNumber": "5550100002"
+      },
+      "wagServiceName": "Example flu shot",
+      "digitalVaxCode": ""
+    },
+    {
+      "provider": "Example Clinic",
+      "dateReceived": "2023-05-01",
+      "vaccineName": "Example tetanus vaccine",
+      "sourceSystem": "Example registry",
+      "IRID": 2,
+      "address": {
+        "line1": "",
+        "line2": "",
+        "state": "",
+        "city": "",
+        "country": "",
+        "zip": "",
+        "intersection": "",
+        "storeNumber": "",
+        "phoneNumber": ""
+      },
+      "wagServiceName": "",
+      "digitalVaxCode": ""
+    }
+  ]
+}
