@@ -185,6 +185,7 @@ fn auth_status_without_a_sign_in_says_so() {
     assert_eq!(v["schema"], "auth-status/v1");
     assert_eq!(v["authenticated"], false);
     assert_eq!(v["credential_in_keychain"], false);
+    assert_eq!(v["session"], "none");
 }
 
 #[test]
@@ -193,6 +194,19 @@ fn auth_logout_without_a_sign_in_removes_nothing() {
         .assert()
         .success()
         .stdout(predicate::str::contains("\"session_removed\": false"));
+}
+
+#[test]
+fn auth_reset_with_an_unreadable_config_fails_after_the_wipe() {
+    let base = configured();
+    std::fs::write(base.join("walgreens").join("config.json"), "not json").unwrap();
+    let out = cb_in(base)
+        .args(["auth", "reset", "--force", "--json"])
+        .assert()
+        .code(1);
+    let v = error_of(&out);
+    assert!(v["error"]["message"].as_str().unwrap().contains("still on disk"), "{v}");
+    assert!(v.get("schema").is_none(), "one document: the error");
 }
 
 #[test]
@@ -236,7 +250,8 @@ fn api_sends_only_the_listed_reads() {
 
 #[test]
 fn auth_login_takes_no_password() {
-    for flag in ["--password", "--username", "--stdin"] {
+    // --fresh-profile is refused too: the hand-off needs the kept profile.
+    for flag in ["--password", "--username", "--stdin", "--fresh-profile"] {
         cb().args(["auth", "login", "--profile", "home", flag, "x"])
             .assert()
             .code(2);

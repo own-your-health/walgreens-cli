@@ -4,7 +4,9 @@ health-records/v1, method `portal`. Every resource carries `meta.source`
 `walgreens:site` and the tag `mapped-from-walgreens-site` in
 `https://github.com/own-your-health/walgreens-cli/fhir/tag`. Its id comes
 from the site's own numbers for it, so a resource read twice is one
-resource.
+resource. An entry the site repeats exactly is written once; two entries
+that share an id and differ in anything written end the stream with exit
+5, rather than drop either.
 
 | System | Value |
 |---|---|
@@ -66,8 +68,8 @@ the holder's address and phone.
 
 | Element | From |
 |---|---|
-| `id` | `immunization-<IRID>`, or a digest of the vaccine and date without one |
-| `identifier` | `urn:walgreens:immunization` = `IRID` |
+| `id` | `immunization-` and 20 hex digits of SHA-256 over the record id (`IRID`), the vaccine and the date, since the record id is not unique per vaccine |
+| `identifier` | `urn:walgreens:immunization` = `IRID`, shared by the vaccines of one record |
 | `status` | `completed` |
 | `vaccineCode.text` | `vaccineName` |
 | `occurrenceDateTime` | `dateReceived`, a date |

@@ -115,14 +115,132 @@ fn the_sign_in_is_kept_and_reported() {
     assert_eq!(s["authenticated"], true);
     assert_eq!(s["method"], "browser-session");
     assert_eq!(s["likely_ended"], false);
+    assert_eq!(s["session"], "stored");
     assert_eq!(s["renews_itself"], false);
     assert!(s["signed_in_at"].is_string());
-    // A second sign-in replaces the first.
-    w.cmd()
-        .args(["-q", "auth", "login", "--profile", "home"])
-        .assert()
-        .success();
-    assert_eq!(w.mock.sign_ins(), 2);
+}
+
+#[test]
+fn a_working_session_is_kept_and_an_ended_one_is_replaced() {
+    let w = World::signed_in();
+    let again = w.json(&["auth", "login"]);
+    assert_eq!(again["already_signed_in"], true);
+    assert_eq!(w.mock.sign_ins(), 1, "no window for a session that works");
+    w.mock.end_session();
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    assert_eq!(w.json(&["auth", "status"])["session"], "ended");
+    let fresh = w.json(&["auth", "login"]);
+    assert_eq!(fresh["already_signed_in"], false);
+    assert_eq!(w.mock.sign_ins(), 2, "a signed-out answer opens the window");
+    w.json(&["patients", "list"]);
+    assert_eq!(
+        w.json(&["auth", "status"])["session"],
+        "stored",
+        "a new sign-in clears the refusal"
+    );
+}
+
+#[test]
+fn a_check_that_says_nothing_opens_no_window() {
+    // None is the edge's 403 page; a 200 is one without a profileId.
+    for status in [None, Some(429), Some(503), Some(200), Some(400)] {
+        let w = World::signed_in();
+        match status {
+            None => w.mock.block(),
+            Some(s) => w.mock.answer_user_info(s),
+        }
+        let out = w
+            .cmd()
+            .args(["auth", "login", "--profile", "home", "--json"])
+            .assert()
+            .code(5);
+        let e: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert!(e["error"]["remedy"].as_str().unwrap().contains("no window"), "{e}");
+        assert_eq!(w.mock.sign_ins(), 1, "{status:?}: no second sign-in");
+    }
+}
+
+#[test]
+fn a_sign_in_that_does_not_finish_leaves_the_session_ended() {
+    let w = World::signed_in();
+    assert_eq!(w.json(&["auth", "status"])["session"], "stored");
+    w.mock.end_session();
+    w.mock.fail_sign_in();
+    w.cmd().args(["auth", "login", "--profile", "home"]).assert().code(3);
+    let s = w.json(&["auth", "status"]);
+    assert_eq!(s["session"], "ended", "{s}");
+    assert_eq!(s["authenticated"], false);
+}
+
+#[test]
+fn a_server_error_neither_clears_a_refusal_nor_counts_as_use() {
+    let w = World::signed_in();
+    w.mock.end_session();
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    let before = w.json(&["auth", "status"]);
+    assert_eq!(before["session"], "ended");
+    w.mock.outage(Some(503));
+    w.cmd().args(["patients", "list", "--profile", "home"]).assert().code(5);
+    let after = w.json(&["auth", "status"]);
+    assert_eq!(after["session"], "ended", "{after}");
+    assert_eq!(after["used_at"], before["used_at"]);
+    // The cookie the 503 set is kept: the next read sends it.
+    w.mock.outage(None);
+    w.cmd().args(["patients", "list", "--profile", "home"]).assert().code(3);
+    assert!(w.mock.last_cookie().contains("bm_sv=example-bm-3"));
+}
+
+#[test]
+fn a_read_that_goes_through_clears_a_refusal_and_counts_as_use() {
+    // Through the account page's token (POST reads) and through a JSON
+    // answer alone (a GET that never loads the page).
+    let reads: [&[&str]; 2] = [
+        &["patients", "list", "--profile", "home"],
+        &[
+            "-q",
+            "api",
+            "GET",
+            "/rx-settings/svc/serverDateTime",
+            "--profile",
+            "home",
+        ],
+    ];
+    for read in reads {
+        let w = World::signed_in();
+        assert!(w.json(&["auth", "status"])["used_at"].is_null());
+        w.mock.end_session();
+        w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+        assert_eq!(w.json(&["auth", "status"])["session"], "ended");
+        w.mock.restore_session();
+        w.cmd().args(read).assert().success();
+        let s = w.json(&["auth", "status"]);
+        assert_eq!(s["session"], "stored", "{read:?}: {s}");
+        assert!(s["refused_at"].is_null(), "{read:?}: {s}");
+        assert!(s["used_at"].is_string(), "{read:?}: {s}");
+    }
+}
+
+#[test]
+fn a_200_page_without_the_token_is_not_a_use() {
+    let w = World::signed_in();
+    w.mock.end_session();
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    let before = w.json(&["auth", "status"]);
+    w.mock.challenge();
+    w.cmd().args(["patients", "list", "--profile", "home"]).assert().code(5);
+    let after = w.json(&["auth", "status"]);
+    assert_eq!(after["session"], "ended", "{after}");
+    assert_eq!(after["used_at"], before["used_at"]);
+}
+
+#[test]
+fn a_kept_session_keeps_the_cookies_its_check_got() {
+    let w = World::signed_in();
+    w.json(&["auth", "login"]);
+    w.mock.end_session();
+    // The check's userInfo rotated bm_sv; the stored jar has the new one.
+    w.cmd().args(["fills", "list", "--profile", "home"]).assert().code(3);
+    assert!(w.mock.last_cookie().contains("bm_sv=example-bm-2"));
 }
 
 #[test]
@@ -164,15 +282,18 @@ fn fills_list_sends_the_pages_filter() {
 }
 
 #[test]
-fn immunizations_list_uses_the_me_id() {
+fn immunizations_list_reads_by_the_profile_id() {
     let w = World::signed_in();
     let i = w.json(&["immunizations", "list"]);
     assert_eq!(i["schema"], "immunization-list/v1");
     let items = i["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     assert_eq!(items[0]["date"], "2024-10-01");
     assert_eq!(items[0]["where"], "Walgreens #00001, Exampleton, EX");
-    assert_eq!(items[1]["where"], "Example Clinic");
+    assert_eq!(items[2]["where"], "Example Clinic");
+    // Two vaccines on one site record are two items, with their own ids.
+    assert_eq!(items[0]["record_id"], items[1]["record_id"]);
+    assert_ne!(items[0]["id"], items[1]["id"]);
 }
 
 #[test]
@@ -198,8 +319,16 @@ fn the_stream_is_the_holders_records() {
         "two fills of one prescription are two dispenses"
     );
     let imm = of_type(&lines, "Immunization");
-    assert_eq!(imm.len(), 2);
+    assert_eq!(imm.len(), 3, "both vaccines of one record are exported");
+    assert_eq!(imm[0]["identifier"], imm[1]["identifier"], "one site record");
+    assert_ne!(imm[0]["id"], imm[1]["id"]);
     assert_eq!(imm[0]["performer"][0]["actor"]["reference"], "Organization/store-00001");
+    // The trailer counts what was written.
+    let counts = &trailer["counts"];
+    assert_eq!(counts["Immunization"], 3, "{trailer}");
+    assert_eq!(counts["MedicationDispense"], 3, "{trailer}");
+    assert_eq!(counts["Organization"], 2, "{trailer}");
+    assert_eq!(counts["Patient"], 1, "{trailer}");
     // What the stream must never carry.
     let text = lines.iter().map(Value::to_string).collect::<String>();
     for never in [
@@ -266,6 +395,11 @@ fn an_ended_session_is_exit_3_with_the_sign_in_as_remedy() {
         );
     }
     assert_eq!(w.mock.sign_ins(), 1, "no sign-in without the person");
+    // A refused read is not a use: status says ended, not stored.
+    let s = w.json(&["auth", "status"]);
+    assert_eq!(s["session"], "ended", "{s}");
+    assert_eq!(s["authenticated"], false);
+    assert!(s["refused_at"].is_string());
 }
 
 #[test]

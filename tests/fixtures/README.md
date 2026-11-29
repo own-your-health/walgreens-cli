@@ -6,8 +6,8 @@ Every fixture is synthetic. Its keys, nesting and types follow the answers
 - the person is Alex Example, born on 1 January 1990. The prescribers and
   pharmacists are Sam, Robin and Pat Example;
 - the prescription record holds three fills of two prescriptions, and the
-  immunization record two immunizations, one at a Walgreens store and one
-  elsewhere;
+  immunization record three immunizations: two that share one record id
+  (the site's record id is not unique per vaccine), and one with its own;
 - the drugs, vaccines, plan and services are `Example …`;
 - numbers are zeros followed by at most three digits (`0000001`), NDCs are
   zeros and one digit, and phone numbers start with 555;

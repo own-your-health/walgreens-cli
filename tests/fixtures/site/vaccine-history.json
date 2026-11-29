@@ -1,6 +1,10 @@
 {
-  "meId": {"$eq": "0000001"},
-  "source": {"$eq": "immhist"},
+  "meId": {
+    "$eq": "0000001"
+  },
+  "source": {
+    "$eq": "immhist"
+  },
   "history": [
     {
       "provider": "Walgreens #00001",
@@ -20,6 +24,26 @@
         "phoneNumber": "5550100002"
       },
       "wagServiceName": "Example flu shot",
+      "digitalVaxCode": ""
+    },
+    {
+      "provider": "Walgreens #00001",
+      "dateReceived": "2024-10-01",
+      "vaccineName": "Example pneumococcal vaccine",
+      "sourceSystem": "Example system",
+      "IRID": 1,
+      "address": {
+        "line1": "200 Example St",
+        "line2": "",
+        "state": "EX",
+        "city": "Exampleton",
+        "country": "US",
+        "zip": "00001",
+        "intersection": "Example St & Sample Ave",
+        "storeNumber": "00001",
+        "phoneNumber": "5550100002"
+      },
+      "wagServiceName": "Example pneumonia shot",
       "digitalVaxCode": ""
     },
     {

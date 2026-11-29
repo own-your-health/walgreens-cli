@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 pub const JWT: &str = "example-jwt";
 pub const CSRF: &str = "example-csrf-token";
+/// The account's `profileId`, which the immunization service takes as `meId`.
 pub const ME_ID: &str = "0000001";
 
 fn fixture(path: &str) -> String {
@@ -37,6 +38,14 @@ pub struct State {
     pub blocked: bool,
     /// The immunization record answers 500.
     pub immunizations_broken: bool,
+    /// The account's profile answers this status instead.
+    pub user_info_status: Option<u16>,
+    /// The browser sign-in ends with no sign-in cookie.
+    pub sign_in_fails: bool,
+    /// Every read answers this status, and rotates bm_sv.
+    pub outage: Option<u16>,
+    /// The account page answers 200 with a challenge page and no token.
+    pub challenge: bool,
 }
 
 pub struct Mock {
@@ -65,8 +74,32 @@ impl Mock {
         self.state.lock().unwrap().jwt.clear();
     }
 
+    /// The site takes the same session again, as after a passing hiccup.
+    pub fn restore_session(&self) {
+        self.state.lock().unwrap().jwt = JWT.into();
+    }
+
+    /// The person closes the window without signing in.
+    pub fn fail_sign_in(&self) {
+        self.state.lock().unwrap().sign_in_fails = true;
+    }
+
+    /// The account page answers a 200 challenge page with no CSRF token.
+    pub fn challenge(&self) {
+        self.state.lock().unwrap().challenge = true;
+    }
+
+    /// Every read answers `status` (a 503, say) and sets a cookie.
+    pub fn outage(&self, status: Option<u16>) {
+        self.state.lock().unwrap().outage = status;
+    }
+
     pub fn block(&self) {
         self.state.lock().unwrap().blocked = true;
+    }
+
+    pub fn answer_user_info(&self, status: u16) {
+        self.state.lock().unwrap().user_info_status = Some(status);
     }
 
     pub fn break_immunizations(&self) {
@@ -238,6 +271,9 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
     let mut s = state.lock().unwrap();
     if p == "/__test/browser-sign-in" {
         s.sign_ins += 1;
+        if s.sign_in_fails {
+            return json_resp(200, "{}");
+        }
         s.jwt = JWT.into();
         let mut r = json_resp(200, "{}");
         for c in [
@@ -251,6 +287,9 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
         }
         return r;
     }
+    if s.challenge && p == "/youraccount/default.jsp" {
+        return html("<html><head><title>One moment</title></head><body></body></html>".into());
+    }
     if s.blocked {
         return Resp {
             status: 403,
@@ -260,6 +299,12 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
         };
     }
     s.last_cookie = req.header("Cookie").unwrap_or("").to_string();
+    if let Some(status) = s.outage {
+        let mut r = json_resp(status, "{}");
+        r.headers
+            .push(("Set-Cookie".into(), "bm_sv=example-bm-3; Path=/".into()));
+        return r;
+    }
     let signed_in = !s.jwt.is_empty() && cookie(req, "jwt").as_deref() == Some(s.jwt.as_str());
     if p == "/youraccount/default.jsp" {
         if !signed_in {
@@ -278,6 +323,9 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
     }
     match (req.method.as_str(), p) {
         ("POST", "/account/userInfo") => {
+            if let Some(status) = s.user_info_status {
+                return json_resp(status, "{}");
+            }
             let mut r = json_resp(200, fixture("site/user-info.json"));
             // The site rotates its bot-manager cookie on reads.
             r.headers

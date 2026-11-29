@@ -33,20 +33,59 @@ The sign-in is behind Akamai's bot manager (`_abck`, `bm_sz`, `ak_bmsc`,
 A refused attempt seems to raise the account's risk score: the refusal
 right after the HTTP attempt was in a window that otherwise worked. So
 walgreens never signs in itself. `auth login` hands the sign-in to the
-person:
+person, through pk-cli-browser's `Launch::sign_in_without_port` (cli-common
+v0.40.0):
 
-1. Chrome opens on `/login.jsp` in a Chrome profile walgreens keeps for the
-   login, with no debugging port and no automation flags. The profile
-   restores its last session on start
-   (`session.restore_on_startup = 1`), so the session-only cookies survive
-   a restart.
-2. The person signs in and quits Chrome (⌘Q). A quit by `SIGINT` saves the
-   session; `SIGTERM` records a crash and loses it.
-3. walgreens reopens the profile with a debugging port and no URL, so the
-   session restores, reads the cookies for `walgreens.com` over CDP, and
-   closes Chrome with `Browser.close`.
-4. The cookies and Chrome's User-Agent go into the vault. A jar without
-   `jwt` is not a sign-in (exit 3).
+1. First it reads `/account/userInfo` with the stored cookies, if any. A
+   200 with a `profileId` keeps them: no window opens, since in a Chrome
+   profile that is still signed in no new sign-in cookie would appear. Only
+   a 401 or a redirect to the sign-in page goes on. An answer that says
+   nothing (a 429, a 5xx, the edge's 403 page, a 200 without the CSRF token
+   or the `profileId`) exits 5 with no window, and so does any other
+   status. If that keeps happening, `walgreens auth logout --profile <NAME>`
+   removes the stored session, and `auth login` then opens the window. When
+   the check finds the session signed in, the cookies its answers set are
+   kept. When it finds it signed out, the stored cookies are left as they
+   were and `refused_at` is recorded. On any other answer the entry is not
+   changed. To sign in again
+   while a session works (another account, say), `auth logout` first.
+2. Once per Chrome profile, the profile is set to continue where it left
+   off (`session.restore_on_startup = 1`), so the session-only cookies
+   survive a restart. Chrome runs for that with a debugging port, on
+   `about:blank` and its own settings page alone, and closes before the
+   sign-in window opens.
+3. Chrome opens on `/login.jsp` in the profile walgreens keeps for the
+   login, `~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`,
+   with no debugging port and no automation flags. The person signs in.
+4. The crate reads the profile's cookie database (names and creation times
+   only) every 2 seconds until a `jwt` for `walgreens.com` newer than the
+   one there before appears, then quits that Chrome with `SIGINT`, so the
+   session is saved. `SIGTERM` would record a crash and lose it.
+5. Chrome reopens with a debugging port and no URL, on the restored
+   session. The capture takes the `walgreens.com` cookie jar and Chrome's
+   User-Agent once `/account/userInfo`, with the account page's CSRF token,
+   answers 200 with a `profileId`, with the cookies those two answers set.
+   After a signed-out answer the check waits 30 seconds before asking again,
+   so a session the site refuses is not asked about at every poll. A 401 or a redirect waits; an answer
+   that says nothing backs off and asks again. Then Chrome closes.
+6. The cookies and the User-Agent go into the vault.
+
+`--timeout` (600 seconds by default) bounds the sign-in window, and then,
+separately, the capture on the restored session, so one `auth login` can
+wait up to twice it. Running out, or closing the window, exits 3: run
+`walgreens auth login --profile <NAME>` again and sign in in the window. If
+the window showed the person already signed in, the kept profile is signed
+in while the vault is not, and no newer `jwt` appears: `walgreens auth
+logout --profile <NAME>` first starts it over. A capture whose every check
+was inconclusive until the end exits 5. Ctrl-C stores nothing and exits
+with code 130. A Chrome still running in the profile, or one that would not
+quit or recorded a crash, exits 1 with the crate's message. `--fresh-profile` does not exist here:
+the hand-off needs the kept profile.
+
+The kept profile holds the session's cookies on disk, in Chrome's own
+encrypted store, until `auth logout` (or `profiles remove`, or `auth
+reset`) deletes it. Deleting it is also the
+only way to undo the continue-where-you-left-off setting.
 
 The browser-explore plugin's `browser-handoff` skill describes the
 technique.
@@ -64,6 +103,26 @@ walgreens does not keep a session alive. The site's own pages call
 before an export: `auth login` and the reads that follow run within the
 same few minutes. `auth status` says a session has likely ended once 30
 minutes have passed since its last use. It sends no request to find out.
+
+`auth status --json` (auth-status/v1) names the state in `session`:
+
+| `session` | `authenticated` | Means |
+|---|---|---|
+| `none` | false | nothing is stored for the profile |
+| `stored` | true | a session is stored and was used within 30 minutes |
+| `likely_ended` | false | one is stored, last used longer ago: sign in before reading |
+| `ended` | false | the site refused it on the last read (a 401 or the sign-in page): sign in |
+| `unreadable` | false | an entry is stored that this walgreens cannot read: `auth logout`, then sign in |
+
+`used_at` moves only when a read goes through: the account page carried
+its CSRF token, or an answer was the JSON asked for. A refused read sets
+`refused_at` instead, and so does an `auth login` whose check finds the
+stored session signed out. It is cleared by a new sign-in, by a later read
+that goes through, or by `auth login` finding the stored session still
+signed in. A rate limit or a server error changes neither. It also carries
+`signed_in_at`, `used_at`, `refused_at`, `minutes_since_use`,
+`likely_ended`, `renews_itself` (always false) and `browser_profile`
+(whether the kept Chrome profile exists).
 
 ## Reading
 
@@ -140,12 +199,10 @@ number), `wagServiceName`, `digitalVaxCode`, and `address` (`line1`,
 `line2`, `city`, `state`, `zip`, `country`, `intersection`, `storeNumber`,
 `phoneNumber`).
 
-The page's `meId` is in `/account/userInfo`'s answer. Which field holds it
-was not recorded. walgreens takes a field named `meId` anywhere in that
-answer, and `profileId` when there is none. If immunizations come back
-empty on a real account, check that first:
-`walgreens api POST /account/userInfo --profile <NAME> | jq '[paths | map(tostring) | join(".")]'`
-lists the field names without their values.
+`meId` is the account's `profileId` from `/account/userInfo`. That answer
+has no field named `meId`; its id fields are `profileId` and
+`basicProfile.storeInfo.regStore`. A read with `meId=<profileId>` answers
+every immunization on the account.
 
 ## Traps
 
@@ -168,5 +225,5 @@ lists the field names without their values.
 Every request in the reading table was observed signed in, in November
 2026, and the userInfo, printrx and vaccineHistory reads were then sent
 outside the browser with the headers this page gives. The browser hand-off
-was run by hand on two accounts. walgreens's own `auth login` has not yet
-been run against the site.
+was run by hand. walgreens's own `auth login`, and its
+reads, have been run only against the tests' local site so far.

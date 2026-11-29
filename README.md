@@ -38,15 +38,28 @@ that is not yours.
 
 The site's sign-in is behind a bot manager that refuses a sign-in from a
 program, and from a Chrome window a program controls. So `walgreens auth
-login` opens a plain Chrome window, in a Chrome profile it keeps for the
-login, with no debugging port. You sign in there and quit Chrome (⌘Q).
-walgreens then reopens that profile briefly, copies the session's cookies
-into its encrypted vault, and closes it.
+login` opens a plain Chrome window on the sign-in page, with no debugging
+port and no automation flag, and you sign in there yourself. Once the
+sign-in shows up in Chrome's cookie store, walgreens quits that Chrome so
+the session is saved, reopens it briefly with a debugging port, copies the
+walgreens.com cookies into its encrypted vault once the site answers signed
+in, and closes it. If a stored session still works, `auth login` keeps it
+and opens no window; to sign in again anyway, `walgreens auth logout
+--profile <PROFILE>` first.
+
+The Chrome profile is kept for the login at
+`~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`.
+walgreens sets it to continue where it left off, so **it keeps the
+session's cookies on disk** between runs, until `walgreens auth logout
+--profile <PROFILE>` (or `profiles remove`, or `auth reset`) deletes it.
 
 **A session lasts about 10 to 30 minutes outside the browser**, and
 walgreens cannot renew one without you. Sign in just before an export. A
 read whose session has ended exits 3 and names the command that signs in
-again.
+again. `walgreens auth status --profile <PROFILE> --json` says, without a
+request, whether a session is `stored`, `likely_ended` (unused for 30
+minutes), `ended` (refused on the last read), `unreadable` or `none`, in
+its `session` field.
 
 Try one sign-in at a time. If the site refuses it ("Sorry, we're
 experiencing an issue"), stop for the day: each refused attempt makes the
@@ -80,7 +93,7 @@ cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.1.
 
 ```sh
 walgreens profiles add me
-walgreens auth login --profile me              # sign in in the Chrome window, then quit Chrome
+walgreens auth login --profile me              # sign in in the Chrome window it opens
 walgreens patients list --profile me           # the account holder, with the id
 walgreens fills list --profile me              # the last 24 months
 walgreens immunizations list --profile me
@@ -120,8 +133,10 @@ Family members whose prescriptions the account manages are not read.
 | `api <METHOD> <PATH>` | one of the reads `docs/api.md` lists, as it answers |
 | `config path\|show`, `self-update`, `completions`, `info` | the family's standard commands |
 
-Exit codes: 0 ok, 2 usage, 3 sign-in needed, 4 not found, 5 Walgreens
-failed, 6 confirmation needed.
+Exit codes: 0 ok, 1 a local failure (Chrome would not start or quit, the
+Chrome profile is busy or broken), 2 usage, 3 sign-in needed, 4 not found,
+5 Walgreens failed or answered nothing clear, 6 confirmation needed, 130 a
+sign-in interrupted with Ctrl-C.
 
 ## License
 

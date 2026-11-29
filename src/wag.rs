@@ -31,9 +31,8 @@ pub struct Reader {
     http: Client,
     pub endpoints: Endpoints,
     csrf: Option<Secret>,
-    /// Whether the vault entry is behind: new cookies, or not yet marked used
-    /// this run.
-    dirty: bool,
+    /// Whether this run has already stamped `used_at`.
+    marked_used: bool,
 }
 
 impl Reader {
@@ -48,7 +47,7 @@ impl Reader {
             http,
             endpoints: Endpoints::current()?,
             csrf: None,
-            dirty: true,
+            marked_used: false,
         })
     }
 
@@ -78,12 +77,18 @@ impl Reader {
             .header("Origin", site)
             .header("Referer", format!("{site}{referer}"));
         let a = self.http.send(req)?;
-        if self.login.jar.absorb(&a.cookies) {
-            self.dirty = true;
-        }
+        let changed = self.login.jar.absorb(&a.cookies);
         if a.status == 401 || signed_out_redirect(&a) {
-            self.save()?;
+            // Keep what the answer set, but a refused read is not a use.
+            self.login.refused_at = Some(crate::time::now_rfc3339());
+            self.store.put(&self.profile, &self.login)?;
             return Err(self.ended());
+        }
+        if changed {
+            // Keep the cookies. Whether the read went through is the
+            // caller's to say (`went_through`): a 200 can be a challenge
+            // page, and a rate limit or server error says nothing.
+            self.store.put(&self.profile, &self.login)?;
         }
         if a.status == 403 && a.text().contains("Access Denied") {
             return Err(CliError::Upstream(
@@ -92,15 +97,18 @@ impl Reader {
             .because(Reason::ClientBlocked)
             .with_remedy("wait and read again later; do not sign in again for it (docs/api.md, \"Traps\")"));
         }
-        self.save()?;
         Ok(a)
     }
 
-    fn save(&mut self) -> Result<(), CliError> {
-        if self.dirty {
+    /// A read went through: the account page carried its token, or an answer
+    /// was the JSON asked for. Stamps `used_at` (once per run) and clears a
+    /// recorded refusal.
+    pub fn went_through(&mut self) -> Result<(), CliError> {
+        if !self.marked_used {
             self.login.used_at = Some(crate::time::now_rfc3339());
+            self.login.refused_at = None;
             self.store.put(&self.profile, &self.login)?;
-            self.dirty = false;
+            self.marked_used = true;
         }
         Ok(())
     }
@@ -120,6 +128,7 @@ impl Reader {
             CliError::Upstream("the account page carries no CSRF token".into()).with_remedy("docs/api.md, \"Traps\"")
         })?;
         self.csrf = Some(Secret::new(token.clone()));
+        self.went_through()?;
         Ok(Secret::new(token))
     }
 
@@ -147,8 +156,108 @@ impl Reader {
         if !a.ok() {
             return Err(CliError::Upstream(format!("{what} answered {}", a.status)));
         }
-        a.json(what)
+        let v = a.json(what)?;
+        self.went_through()?;
+        Ok(v)
     }
+}
+
+/// What one check of a jar against the site found.
+pub enum Probe {
+    /// `/account/userInfo` answered 200 with a `profileId`.
+    SignedIn,
+    /// A 401, or a redirect to the sign-in page: no session (yet).
+    SignedOut(String),
+    /// An answer that says nothing about the session (a 429, a 5xx, the
+    /// edge's 403 page).
+    Inconclusive {
+        reason: String,
+        retry_after: Option<std::time::Duration>,
+    },
+    /// Anything else: the site answered in a way no later check changes.
+    Failed(CliError),
+}
+
+/// Check a jar as the site's pages would use it: the account page's CSRF
+/// token, then `POST /account/userInfo`. Cookies the answers set go into
+/// `jar`, so the caller can keep them; nothing else is kept. Reasons name
+/// statuses and paths, never a value.
+pub fn probe(endpoints: &Endpoints, jar: &mut crate::session::Jar, user_agent: Option<&str>) -> Probe {
+    let http = match Client::new(user_agent) {
+        Ok(c) => c,
+        Err(e) => return Probe::Failed(e),
+    };
+    let site = crate::http::SITE;
+    let send = |jar: &mut crate::session::Jar, req: Request<'_>, referer: &str| {
+        let a = http.send(
+            req.header("Cookie", jar.header().expose())
+                .header("Origin", site)
+                .header("Referer", format!("{site}{referer}")),
+        )?;
+        jar.absorb(&a.cookies);
+        Ok::<Answer, CliError>(a)
+    };
+    let unreachable = |e: CliError| Probe::Inconclusive {
+        reason: e.message().to_string(),
+        retry_after: None,
+    };
+    let page_url = format!("{}{ACCOUNT_PAGE}", endpoints.site);
+    let page = match send(jar, Request::get(&page_url).header("Accept", "text/html"), "/") {
+        Ok(a) => a,
+        Err(e) => return unreachable(e),
+    };
+    if let Some(p) = judge(&page, "the account page") {
+        return p;
+    }
+    // A 200 without the token is not a signed-out answer (that is a
+    // redirect): an interstitial or a changed page, which says nothing.
+    let Some(token) = meta_content(&page.text(), "_csrf") else {
+        return Probe::Inconclusive {
+            reason: "the account page answered 200 without a CSRF token".into(),
+            retry_after: None,
+        };
+    };
+    let url = format!("{}/account/userInfo", endpoints.site);
+    let mut req = Request::post(&url, "application/json", "{}")
+        .header("Accept", "application/json")
+        .header(CSRF_HEADER, token);
+    if let Some(s) = jar.get("session_id") {
+        req = req.header("usersessionid", s.expose().to_string());
+    }
+    let a = match send(jar, req, ACCOUNT_PAGE) {
+        Ok(a) => a,
+        Err(e) => return unreachable(e),
+    };
+    if let Some(p) = judge(&a, "the account's profile") {
+        return p;
+    }
+    match serde_json::from_slice::<Value>(&a.body) {
+        Ok(v) if crate::site::text(&v["profileId"]).is_some() => Probe::SignedIn,
+        _ => Probe::Inconclusive {
+            reason: "the account's profile answered 200 without a profileId".into(),
+            retry_after: None,
+        },
+    }
+}
+
+/// What one answer says about the session, if it decides anything before
+/// its body is read.
+fn judge(a: &Answer, what: &str) -> Option<Probe> {
+    if a.status == 401 || signed_out_redirect(a) {
+        let how = if a.status == 401 {
+            "401".to_string()
+        } else {
+            format!("{} to the sign-in page", a.status)
+        };
+        return Some(Probe::SignedOut(format!("{what} answered {how}")));
+    }
+    if let Some(i) = a.inconclusive() {
+        return Some(Probe::Inconclusive {
+            reason: format!("{what} answered {}", i.status),
+            retry_after: i.retry_after,
+        });
+    }
+    (!a.ok()).then(|| Probe::Failed(CliError::Upstream(format!("{what} answered {}", a.status))))
 }
 
 /// A redirect to the sign-in page.
@@ -198,6 +307,7 @@ mod tests {
             content_type: None,
             location: location.map(str::to_string),
             cookies: Vec::new(),
+            retry_after: None,
             body: Vec::new(),
         };
         assert!(signed_out_redirect(&a(

@@ -78,8 +78,13 @@ pub enum AuthCmd {
     /// walgreens opens, and keep the session's cookies in walgreens's vault:
     /// encrypted files under ~/.config/walgreens/vault/, sealed with a key
     /// held in the OS keychain (auth-login/v1). The window has no debugging
-    /// port while you sign in; quit it (Cmd-Q) once signed in. walgreens
-    /// never sees or stores the password. A new sign-in replaces the session
+    /// port while you sign in; walgreens quits it once you are signed in,
+    /// then reopens it briefly to copy the cookies. walgreens never sees or
+    /// stores the password. The Chrome profile is kept, with the session's
+    /// cookies, at ~/Library/Application Support/piekstra.walgreens/
+    /// browser-profile-<PROFILE> until `auth logout`. A session that still
+    /// works is kept, and no window opens; `auth logout` first signs in
+    /// anew. A new sign-in replaces the session
     /// stored for the profile. Outside the browser a session lasts about 10
     /// to 30 minutes, so sign in just before an export.
     Login(LoginCmd),
@@ -89,8 +94,10 @@ pub enum AuthCmd {
     /// Remove the session stored for --profile and its Chrome profile
     /// (auth-logout/v1).
     Logout,
-    /// Remove every stored session and the vault's key from the keychain
-    /// (auth-reset/v1). Asks first; without a terminal it needs --force
+    /// Remove every stored session, the vault's key from the keychain, and
+    /// every configured profile's kept Chrome profile (auth-reset/v1). A
+    /// Chrome profile it cannot remove, or a config it cannot read to list
+    /// them, is exit 1 after the vault is cleared. Asks first; without a terminal it needs --force
     /// (exit 6).
     Reset {
         /// Do not ask.

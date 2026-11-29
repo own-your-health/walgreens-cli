@@ -41,9 +41,11 @@ and the kept Chrome profile are named after the profile.
 ## Walgreens
 
 Read `docs/api.md` before changing a request. The sign-in is behind a bot
-manager: walgreens never sends the sign-in request itself, never fills the
-form, and never opens Chrome with a debugging port before the person has
-signed in. One sign-in per `auth login`; a refusal is not retried. Send
+manager: walgreens never sends the sign-in request itself and never fills
+the form. The window the person signs in in has no debugging port. Chrome
+runs with a port only on `about:blank` and Chrome's settings page, once
+per Chrome profile, to set it to restore its session, and after the
+sign-in, on the restored session. One sign-in per `auth login`; a refusal is not retried. Send
 only the reads the site's own pages send, with the values they send.
 
 ## Tests are offline, always
