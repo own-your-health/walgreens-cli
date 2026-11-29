@@ -69,11 +69,12 @@ pub fn fill_id(f: &Fill) -> String {
     id_of("fill", &format!("{}-{}", f.rx_number, f.fill_date.replace('-', "")))
 }
 
+/// An immunization's id: a digest of the site's record id, the vaccine and
+/// the date together. The record id (`IRID`) is not unique per vaccine, so
+/// it alone does not name one immunization.
 pub fn immunization_id(i: &Immunization) -> String {
-    match &i.record_id {
-        Some(r) => id_of("immunization", r),
-        None => format!("immunization-{}", &digest('x', &[&i.vaccine, &i.date])[1..]),
-    }
+    let record = i.record_id.as_deref().unwrap_or("");
+    format!("immunization-{}", &digest('x', &[record, &i.vaccine, &i.date])[1..])
 }
 
 pub fn store_id(number: &str) -> String {
@@ -366,6 +367,32 @@ pub fn immunization(h: &Holder, i: &Immunization, pulled_at: &str) -> Value {
 
 // ------------------------------------------------------------ the stream
 
+/// The resources in order, each id once. A resource the site repeats
+/// exactly is written once; two that share an id and differ in anything
+/// written end the stream (exit 5), since dropping either would lose a
+/// record.
+pub fn unique(kind: &str, resources: impl Iterator<Item = Value>) -> Result<Vec<Value>, CliError> {
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut out: Vec<Value> = Vec::new();
+    for v in resources {
+        let id = v["id"].as_str().unwrap_or_default().to_string();
+        match seen.get(&id) {
+            Some(&at) if out[at] == v => {}
+            Some(_) => {
+                return Err(CliError::Upstream(format!(
+                    "two {kind} entries on the site share the id {id} and differ; walgreens will not drop either"
+                ))
+                .with_remedy("report it with the field names that differ (docs/fhir.md, ids); no values"))
+            }
+            None => {
+                seen.insert(id, out.len());
+                out.push(v);
+            }
+        }
+    }
+    Ok(out)
+}
+
 pub fn header(h: &Holder, pulled_at: &str) -> Header {
     let mut header = Header::new(
         Source::new(BIN, env!("CARGO_PKG_VERSION")),
@@ -402,12 +429,8 @@ pub fn export<W: Write>(h: &Holder, source: &mut dyn Records, out: W) -> Result<
         write(&mut w, &patient_resource(h, &pulled_at))?;
         let fills = source.fills()?;
         let immunizations = source.immunizations()?;
-        let mut seen = BTreeMap::new();
-        for f in &fills {
-            // Two lines of one fill on the record are one dispense.
-            if seen.insert(fill_id(f), ()).is_none() {
-                write(&mut w, &dispense(h, f, &pulled_at))?;
-            }
+        for v in unique("MedicationDispense", fills.iter().map(|f| dispense(h, f, &pulled_at)))? {
+            write(&mut w, &v)?;
         }
         let mut stores = BTreeMap::new();
         for i in &immunizations {
@@ -418,11 +441,11 @@ pub fn export<W: Write>(h: &Holder, source: &mut dyn Records, out: W) -> Result<
         for s in stores.values() {
             write(&mut w, s)?;
         }
-        let mut seen = BTreeMap::new();
-        for i in &immunizations {
-            if seen.insert(immunization_id(i), ()).is_none() {
-                write(&mut w, &immunization(h, i, &pulled_at))?;
-            }
+        for v in unique(
+            "Immunization",
+            immunizations.iter().map(|i| immunization(h, i, &pulled_at)),
+        )? {
+            write(&mut w, &v)?;
         }
         Ok(())
     })();
@@ -440,7 +463,6 @@ mod tests {
             last_name: Some("Example".into()),
             birth_date: Some("1990-01-01".into()),
             gender: Some("F".into()),
-            me_id: "0000001".into(),
         }
     }
 
@@ -516,5 +538,28 @@ mod tests {
         };
         assert_eq!(immunization_id(&i), immunization_id(&i.clone()));
         assert!(immunization_id(&i).len() <= 64);
+        // One record with two vaccines is two immunizations.
+        let a = Immunization {
+            record_id: Some("1".into()),
+            ..i.clone()
+        };
+        let b = Immunization {
+            vaccine: "Another example vaccine".into(),
+            ..a.clone()
+        };
+        assert_ne!(immunization_id(&a), immunization_id(&b));
+        assert_ne!(immunization_id(&a), immunization_id(&i), "the record id counts");
+    }
+
+    #[test]
+    fn an_exact_repeat_is_dropped_and_a_conflict_stops() {
+        let a = json!({"id": "x-1", "status": "completed"});
+        let b = json!({"id": "x-2", "status": "completed"});
+        let out = unique("Immunization", [a.clone(), b.clone(), a.clone()].into_iter()).unwrap();
+        assert_eq!(out, vec![a.clone(), b]);
+        let changed = json!({"id": "x-1", "status": "entered-in-error"});
+        let e = unique("Immunization", [a, changed].into_iter()).err().unwrap();
+        assert_eq!(e.exit_code(), 5);
+        assert!(e.to_string().contains("x-1"));
     }
 }

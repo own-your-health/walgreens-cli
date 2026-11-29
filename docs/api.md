@@ -177,12 +177,10 @@ number), `wagServiceName`, `digitalVaxCode`, and `address` (`line1`,
 `line2`, `city`, `state`, `zip`, `country`, `intersection`, `storeNumber`,
 `phoneNumber`).
 
-The page's `meId` is in `/account/userInfo`'s answer. Which field holds it
-was not recorded. walgreens takes a field named `meId` anywhere in that
-answer, and `profileId` when there is none. If immunizations come back
-empty on a real account, check that first:
-`walgreens api POST /account/userInfo --profile <NAME> | jq '[paths | map(tostring) | join(".")]'`
-lists the field names without their values.
+`meId` is the account's `profileId` from `/account/userInfo`. That answer
+has no field named `meId`; its id fields are `profileId` and
+`basicProfile.storeInfo.regStore`. A read with `meId=<profileId>` answers
+every immunization on the account.
 
 ## Traps
 

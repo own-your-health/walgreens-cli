@@ -201,15 +201,18 @@ fn fills_list_sends_the_pages_filter() {
 }
 
 #[test]
-fn immunizations_list_uses_the_me_id() {
+fn immunizations_list_reads_by_the_profile_id() {
     let w = World::signed_in();
     let i = w.json(&["immunizations", "list"]);
     assert_eq!(i["schema"], "immunization-list/v1");
     let items = i["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
+    assert_eq!(items.len(), 3);
     assert_eq!(items[0]["date"], "2024-10-01");
     assert_eq!(items[0]["where"], "Walgreens #00001, Exampleton, EX");
-    assert_eq!(items[1]["where"], "Example Clinic");
+    assert_eq!(items[2]["where"], "Example Clinic");
+    // Two vaccines on one site record are two items, with their own ids.
+    assert_eq!(items[0]["record_id"], items[1]["record_id"]);
+    assert_ne!(items[0]["id"], items[1]["id"]);
 }
 
 #[test]
@@ -235,8 +238,16 @@ fn the_stream_is_the_holders_records() {
         "two fills of one prescription are two dispenses"
     );
     let imm = of_type(&lines, "Immunization");
-    assert_eq!(imm.len(), 2);
+    assert_eq!(imm.len(), 3, "both vaccines of one record are exported");
+    assert_eq!(imm[0]["identifier"], imm[1]["identifier"], "one site record");
+    assert_ne!(imm[0]["id"], imm[1]["id"]);
     assert_eq!(imm[0]["performer"][0]["actor"]["reference"], "Organization/store-00001");
+    // The trailer counts what was written.
+    let counts = &trailer["counts"];
+    assert_eq!(counts["Immunization"], 3, "{trailer}");
+    assert_eq!(counts["MedicationDispense"], 3, "{trailer}");
+    assert_eq!(counts["Organization"], 2, "{trailer}");
+    assert_eq!(counts["Patient"], 1, "{trailer}");
     // What the stream must never carry.
     let text = lines.iter().map(Value::to_string).collect::<String>();
     for never in [

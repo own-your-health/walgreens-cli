@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 
 pub const JWT: &str = "example-jwt";
 pub const CSRF: &str = "example-csrf-token";
+/// The account's `profileId`, which the immunization service takes as `meId`.
 pub const ME_ID: &str = "0000001";
 
 fn fixture(path: &str) -> String {

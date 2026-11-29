@@ -30,8 +30,6 @@ pub struct Holder {
     /// ISO `YYYY-MM-DD`.
     pub birth_date: Option<String>,
     pub gender: Option<String>,
-    /// The id the immunization service takes (`meId`).
-    pub me_id: String,
 }
 
 impl Holder {
@@ -44,34 +42,18 @@ impl Holder {
     }
 }
 
-/// The first value of a key named `key` anywhere in `v`, depth first.
-fn find_key<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
-    match v {
-        Value::Object(o) => o
-            .get(key)
-            .filter(|x| text(x).is_some())
-            .or_else(|| o.values().find_map(|x| find_key(x, key))),
-        Value::Array(a) => a.iter().find_map(|x| find_key(x, key)),
-        _ => None,
-    }
-}
-
-/// `/account/userInfo`'s answer as the holder. The immunization service's
-/// `meId` is the answer's `meId` where it has one, and its `profileId`
-/// otherwise (docs/api.md, "Immunizations").
+/// `/account/userInfo`'s answer as the holder.
 pub fn holder_from(v: &Value) -> Result<Holder, CliError> {
     let profile_id = text(&v["profileId"]).ok_or_else(|| {
         CliError::Upstream("the account's profile answered no profileId".into()).with_remedy("docs/api.md, \"Traps\"")
     })?;
     let b = &v["basicProfile"];
-    let me_id = find_key(v, "meId").and_then(text).unwrap_or_else(|| profile_id.clone());
     Ok(Holder {
         first_name: text(&b["firstName"]),
         last_name: text(&b["lastName"]),
         birth_date: text(&b["dateOfBirth"]).and_then(|d| crate::time::site_day(&d)),
         gender: text(&b["gender"]),
         profile_id,
-        me_id,
     })
 }
 
@@ -228,7 +210,9 @@ pub fn immunizations_from(v: &Value) -> Vec<Immunization> {
 pub fn immunizations(reader: &mut Reader, holder: &Holder) -> Result<Vec<Immunization>, CliError> {
     let q: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("source", "immhist")
-        .append_pair("meId", &holder.me_id)
+        // The immunization service's `meId` is the account's `profileId`
+        // (docs/api.md, "Immunizations").
+        .append_pair("meId", &holder.profile_id)
         .finish();
     let a = reader.get(
         &format!("/hcimmunizationrecordsvc/svc/v1/vaccineHistory?{q}"),
@@ -260,11 +244,10 @@ mod tests {
     }
 
     #[test]
-    fn me_id_falls_back_to_the_profile_id() {
-        let h = holder_from(&json!({"profileId": "0000001", "basicProfile": {}})).unwrap();
-        assert_eq!(h.me_id, "0000001");
-        let h = holder_from(&json!({"profileId": "0000001", "x": {"meId": "0000002"}})).unwrap();
-        assert_eq!(h.me_id, "0000002");
+    fn the_holder_needs_a_profile_id() {
+        let h = holder_from(&json!({"profileId": "0000001", "basicProfile": {"firstName": "Alex"}})).unwrap();
+        assert_eq!(h.profile_id, "0000001");
+        assert_eq!(h.first_name.as_deref(), Some("Alex"));
         assert!(holder_from(&json!({})).is_err());
     }
 }

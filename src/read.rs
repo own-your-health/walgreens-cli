@@ -132,6 +132,7 @@ fn fills(reader: &mut Reader, args: &FillsArgs, json: bool) -> Result<(), CliErr
 fn immunization_row(i: &Immunization) -> Value {
     json!({
         "id": records::immunization_id(i),
+        "record_id": i.record_id,
         "date": i.date,
         "vaccine": i.vaccine,
         "where": records::store_name(i).or_else(|| i.provider.clone()),
