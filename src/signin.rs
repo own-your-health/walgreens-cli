@@ -72,14 +72,14 @@ pub fn browser_profile_exists(profile: &ProfileName) -> bool {
     !crate::session::hermetic() && pk_cli_browser::named_profile_exists(BIN, &browser_profile(profile)).unwrap_or(false)
 }
 
-/// What `auth login` tells the owner to do after a sign-in that did not
-/// finish. A kept Chrome profile that is already signed in sets no newer
-/// `jwt`, so the window would wait for nothing: `auth logout` starts it
-/// over.
+/// What `auth login` adds after a sign-in that did not finish. The browser
+/// crate's message already says to run `auth login` again; a kept Chrome
+/// profile that is already signed in sets no newer `jwt`, so the window
+/// would wait for nothing, and `auth logout` starts it over.
 pub fn again(profile: &ProfileName) -> String {
     format!(
-        "run `{BIN} auth login --profile {profile}` again and sign in in the window; if the window showed you \
-         already signed in, run `{BIN} auth logout --profile {profile}` first"
+        "if the window showed you already signed in, run `{BIN} auth logout --profile {profile}` \
+         before `{BIN} auth login --profile {profile}`"
     )
 }
 
@@ -283,8 +283,8 @@ mod tests {
             let e = from_browser(e, &home(), true);
             assert_eq!(e.exit_code(), 3);
             let remedy = e.remedy().unwrap();
-            assert!(remedy.contains("auth login --profile home"), "{remedy}");
             assert!(remedy.contains("auth logout --profile home"), "{remedy}");
+            assert!(!remedy.contains("again"), "the crate's message says it: {remedy}");
         }
         assert_eq!(
             from_browser(BrowserError::Undecided("5xx".into()), &home(), true).exit_code(),

@@ -122,7 +122,9 @@ that goes through, or by `auth login` finding the stored session still
 signed in. A rate limit or a server error changes neither. It also carries
 `signed_in_at`, `used_at`, `refused_at`, `minutes_since_use`,
 `likely_ended`, `renews_itself` (always false) and `browser_profile`
-(whether the kept Chrome profile exists).
+(whether the kept Chrome profile exists). For medrec's refresh policy it
+gives `renews: false` (walgreens never renews a session) and `lasts_secs:
+600`, the shortest session life measured outside the browser.
 
 ## Reading
 
