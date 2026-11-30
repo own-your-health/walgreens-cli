@@ -84,7 +84,7 @@ gh release download --repo own-your-health/walgreens-cli --pattern "walgreens-$t
 Or from source, at a tag:
 
 ```sh
-cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.1.0 --locked
+cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.1.1 --locked
 ```
 
 `walgreens self-update` moves to the newest release.

@@ -117,6 +117,9 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
 
 // ---------------------------------------------------------------- status
 
+/// The shortest session life measured outside the browser (docs/api.md).
+const SESSION_LASTS_SECS: u64 = 600;
+
 /// Minutes from an RFC 3339 UTC time to now, when it parses.
 fn minutes_since(at: &str) -> Option<u64> {
     let secs = crate::time::parse_rfc3339(at)?;
@@ -183,6 +186,10 @@ pub fn status(profile: &ProfileName, json: bool, quiet: bool) -> Result<(), CliE
         v["minutes_since_use"] = json!(age);
         v["likely_ended"] = json!(login.is_some() && likely_ended);
         v["renews_itself"] = json!(false);
+        // Read by medrec's refresh policy: walgreens never renews a session,
+        // and 600 s is the shortest life measured outside the browser.
+        v["renews"] = json!(false);
+        v["lasts_secs"] = json!(SESSION_LASTS_SECS);
         v["browser_profile"] = json!(browser_profile);
         output::json(&v);
     } else {
