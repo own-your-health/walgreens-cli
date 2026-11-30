@@ -121,7 +121,6 @@ pub fn login(cmd: &LoginCmd, profile: &ProfileName, json: bool, quiet: bool) -> 
 const SESSION_LASTS_SECS: u64 = 600;
 
 /// Minutes from an RFC 3339 UTC time to now, when it parses.
-
 fn minutes_since(at: &str) -> Option<u64> {
     let secs = crate::time::parse_rfc3339(at)?;
     let now = i64::try_from(crate::time::now()).ok()?;
