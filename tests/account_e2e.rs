@@ -507,6 +507,31 @@ fn a_read_never_writes_over_a_newer_sign_in() {
     assert_eq!(w.json(&["auth", "status"])["session"], "none");
 }
 
+/// A read whose session could not be put back went through all the same: its
+/// output and exit 0, with one warning however often it tried.
+#[test]
+fn a_read_whose_session_cannot_be_kept_succeeds_with_one_warning() {
+    let w = World::signed_in();
+    let read = |w: &World| {
+        let args = ["fills", "list", "--profile", "home", "--json"];
+        let out = w.cmd().args(args).assert().success().get_output().clone();
+        (out.stdout, String::from_utf8(out.stderr).unwrap())
+    };
+    let (normal, quiet) = read(&w);
+    assert!(!quiet.contains("warning"), "{quiet}");
+    let config = w.config.join("walgreens/config.json");
+    let kept = std::fs::read(&config).unwrap();
+    let broken = config.clone();
+    w.mock
+        .meanwhile(move || std::fs::write(&broken, "not a config").unwrap());
+    let (out, said) = read(&w);
+    assert_eq!(out, normal);
+    let warning = "the session's changes were not stored";
+    assert_eq!(said.matches(warning).count(), 1, "{said}");
+    std::fs::write(&config, kept).unwrap();
+    assert_eq!(w.json(&["auth", "status"])["session"], "stored");
+}
+
 /// What v0.1.1 wrote (`fixtures/written-by-v0.1.1.json`) is read with no
 /// sign-in and no new key. A rename moves none of it, and the config keeps the
 /// shape v0.1.1 reads until then.

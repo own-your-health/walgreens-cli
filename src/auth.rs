@@ -189,11 +189,11 @@ pub fn session_state(stored: bool, readable: bool, refused: bool, likely_ended: 
     }
 }
 
-/// `auth status`: local facts only, no request.
-pub fn status(stored_profile: &StoredProfile, json: bool, quiet: bool) -> Result<(), CliError> {
-    let profile = stored_profile.name();
-    let store = LoginStore::open()?;
-    let (stored, login) = match store.held(stored_profile)? {
+/// Whether the profile has an entry, and the login in it. A key that was not
+/// given or is lost is an error: neither says the profile is signed out. A
+/// damaged entry is there, with no login to read and a warning.
+fn held_by(store: &LoginStore, profile: &StoredProfile, quiet: bool) -> Result<(bool, Option<Login>), CliError> {
+    Ok(match store.held(profile)? {
         Held::Nothing => (false, None),
         Held::Is(login) => (true, Some(login)),
         Held::Lost(e) if e.reason() == Some(KEY_UNUSABLE) => return Err(e),
@@ -203,7 +203,13 @@ pub fn status(stored_profile: &StoredProfile, json: bool, quiet: bool) -> Result
             }
             (true, None)
         }
-    };
+    })
+}
+
+/// `auth status`: local facts only, no request.
+pub fn status(stored_profile: &StoredProfile, json: bool, quiet: bool) -> Result<(), CliError> {
+    let profile = stored_profile.name();
+    let (stored, login) = held_by(&LoginStore::open()?, stored_profile, quiet)?;
     let signed_in_at = login.as_ref().and_then(|l| l.signed_in_at.clone());
     let used_at = login.as_ref().and_then(|l| l.used_at.clone());
     // The session's age counts from its last use: each read that goes
@@ -323,8 +329,11 @@ fn run_logout(
     let gone = lock
         .forget_settling(delete_session, || Ok(()))
         .map_err(|e| match e.remedy() {
-            None => e.with_remedy(format!("the browser profile was left in place; {again}")),
-            Some(_) => e,
+            None => e
+                .with_note("the browser profile was left in place")
+                .with_remedy(again.clone()),
+            // That remedy is for the cause: what is left to do goes before it.
+            Some(_) => e.with_note(format_args!("the browser profile was left in place; {again}")),
         })?;
     let session_removed = gone.found || gone.again.unwrap_or(false);
     let browser = forget_profile.map(|forget| forget()).transpose();
@@ -601,6 +610,7 @@ mod tests {
     }
 
     use pk_cli_auth::vault::{MemoryKeys, Refusal, Vault};
+    use pk_cli_secrets::Secret;
     use std::cell::Cell;
     use std::sync::Arc;
 
@@ -656,6 +666,25 @@ mod tests {
         assert!(!asked.contains("of them"), "{asked}");
         assert!(asked.contains("Every --config shares them"), "{asked}");
         assert_eq!(keys.reads(), reads, "a dialog");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `auth status` of an entry that does not read: it is there, and not signed
+    /// in. Another profile's is not touched by it.
+    #[test]
+    fn a_damaged_entry_is_stored_and_not_signed_in() {
+        let dir = temp_dir("damaged");
+        let keys = Arc::new(MemoryKeys::new());
+        let open = || LoginStore::with_vault(Vault::new(keys.clone(), dir.join("vault")));
+        for name in ["adult1", "adult2"] {
+            open().put(&stored(name), &dummy_session()).unwrap();
+        }
+        let vault = Vault::new(keys.clone(), dir.join("vault"));
+        vault.put("adult1", &Secret::new("not-a-session")).unwrap();
+        let of = |name: &str| held_by(&open(), &stored(name), true).unwrap();
+        assert!(matches!(of("adult1"), (true, None)));
+        assert!(matches!(of("adult2"), (true, Some(_))));
+        assert!(matches!(of("adult3"), (false, None)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -737,7 +766,7 @@ mod tests {
             let stopped = [
                 sign_in(&held).unwrap_err(),
                 sign_in(&new).unwrap_err(),
-                open().held(&held).err().unwrap(),
+                held_by(&open(), &held, true).err().unwrap(),
                 remove_leftover_from(&open(), &left, touched).unwrap_err(),
             ];
             for e in stopped {
@@ -763,7 +792,8 @@ mod tests {
             assert_eq!((e.exit_code(), files()), (1, before.clone()));
             assert!(e.remedy().unwrap().starts_with("walgreens auth reset"), "{e}");
         }
-        assert!(matches!(open().held(&held).unwrap(), Held::Lost(_)));
+        let e = held_by(&open(), &held, true).err().unwrap();
+        assert!(e.remedy().unwrap().starts_with("walgreens auth reset"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -820,10 +850,17 @@ mod tests {
         assert!(e.message().contains("still on this machine"), "{e}");
         assert!(e.remedy().unwrap().contains(&again), "{e}");
 
-        let stays = || Err(CliError::Other("deleting the entry: no".into()));
-        let e = run_logout(&lock, stays, Some(browser), &adult1()).unwrap_err();
-        assert!(!forgotten.get());
-        let remedy = e.remedy().unwrap();
-        assert!(remedy.contains("left in place") && remedy.contains(&again), "{remedy}");
+        // A cause with a remedy of its own keeps it, and what is left is said too.
+        for own in [None, Some("unlock the keychain")] {
+            let stays = || {
+                let e = CliError::Other("deleting the entry: no".into());
+                Err(own.into_iter().fold(e, |e, own| e.with_remedy(own)))
+            };
+            let e = run_logout(&lock, stays, Some(browser), &adult1()).unwrap_err();
+            assert!(!forgotten.get());
+            assert!(e.message().contains("the browser profile was left in place"), "{e}");
+            assert!(e.to_string().contains(&again), "{e}");
+            assert!(own.is_none_or(|own| e.remedy() == Some(own)), "{e}");
+        }
     }
 }

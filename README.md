@@ -127,7 +127,7 @@ Family members whose prescriptions the account manages are not read.
 | Command | |
 |---|---|
 | `auth login\|status\|logout\|reset` | the session, kept in an encrypted vault whose key is in the keychain |
-| `profiles list\|add\|rename\|remove\|leftovers` | one profile per Walgreens account (profile-list/v1, profile-change/v1, profile-leftovers/v1) |
+| `profiles list\|add\|rename\|remove\|leftovers` | one profile per Walgreens account (profile-list/v1, profile-change/v1, profile-leftovers/v1, profile-leftover-removed/v1) |
 | `patients list` | the account holder (patient-list/v1) |
 | `fills list [--since] [--until]` | the fills (fill-list/v1) |
 | `immunizations list` | the immunizations (immunization-list/v1) |
@@ -138,11 +138,11 @@ Family members whose prescriptions the account manages are not read.
 | Exit code | When |
 | --- | --- |
 | 0 | ok |
-| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or its dialog was denied (`error.reason` is `key_not_read`, and nothing is lost: run the command again) |
+| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or the key was not given: its dialog was denied, or the keychain is locked with nobody to ask (`error.reason` is `key_not_read`; nothing is lost, so run the command again and allow it). While the dialog is open the command waits |
 | 2 | usage |
-| 3 | sign-in needed. Or the keychain refused the read, or nobody answered its dialog (`error.reason` is `key_not_read`): what is stored is kept, so run the same command again and allow it |
+| 3 | sign-in needed. Also `profiles leftovers --no-dialog` when a dialog is needed, and when its `--wait` ran out (`error.reason` is `key_not_read`) |
 | 4 | not found |
-| 5 | Walgreens failed or answered nothing clear; the keychain is out of reach; or another walgreens held the session lock for too long. After that last one `auth logout` has deleted the session: run it again to finish |
+| 5 | Walgreens failed or answered nothing clear; the keychain is out of reach (`error.reason` is `keychain_unreachable`: the process outlived its login session, or runs with another HOME); or another walgreens held the session lock for too long. After that last one `auth logout` has deleted the session: run it again to finish |
 | 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
 | 130 | a sign-in interrupted with Ctrl-C |
 
@@ -156,6 +156,10 @@ added again, or a config made anew, starts signed out.
 `profiles leftovers` lists what is kept that no profile in this config has, and
 `--remove <STORAGE_NAME>` deletes one after asking. Another `--config` of yours
 may still use a listed one.
+
+`medrec refresh` finds a source's login by the profile's name. After a rename,
+bind the source again: `medrec --profile <FOLDER> refresh add --source <ID>
+--provider-profile <NEW NAME>`.
 
 `auth logout` removes the session, then the Chrome profile. `profiles remove`
 starts with the Chrome profile and, while Chrome is open on it, removes
@@ -172,6 +176,10 @@ sessions and Chrome profiles and settings. Scripts change where they relied on o
 - `profiles add` of a configured profile is exit 2 (it was 0), and `profiles
   remove` of one that is not is exit 2 (it was 4). A setup step that may run
   twice checks `profiles list --json` first.
+- A keychain that is out of reach (the process outlived its login session, or
+  runs with another HOME) is exit 5 (it was 1), with `error.reason`
+  `keychain_unreachable`. A vault key that was not given is exit 1 as before,
+  now with `error.reason` `key_not_read`.
 - `auth reset` removes the Chrome profiles of every `--config`, not only this
   one's, and no longer fails when the config cannot be read.
 

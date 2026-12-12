@@ -7,7 +7,8 @@
 //! cli-common DESIGN.md §2.5): an encrypted owner-only file under
 //! `~/.config/walgreens/vault/`, all under one key, the keychain item
 //! `vault-key` in `piekstra.walgreens`. A run with nothing stored reads no
-//! keychain item at all. No password is ever stored: the person signs in
+//! keychain item, except `auth login`, which reads the key when an earlier
+//! sign-in left one. No password is ever stored: the person signs in
 //! in a browser (docs/api.md, "Signing in").
 //!
 //! [`KEYCHAIN_SERVICE_ENV`] is for the tests and the smoke run: while it is

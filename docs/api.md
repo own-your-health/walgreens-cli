@@ -33,8 +33,7 @@ The sign-in is behind Akamai's bot manager (`_abck`, `bm_sz`, `ak_bmsc`,
 A refused attempt seems to raise the account's risk score: the refusal
 right after the HTTP attempt was in a window that otherwise worked. So
 walgreens never signs in itself. `auth login` hands the sign-in to the
-person, through pk-cli-browser's `Launch::sign_in_without_port` (cli-common
-v0.40.0):
+person, through pk-cli-browser's `Launch::sign_in_without_port`:
 
 1. First it reads `/account/userInfo` with the stored cookies, if any. A
    200 with a `profileId` keeps them: no window opens, since in a Chrome

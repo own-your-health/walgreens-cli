@@ -36,8 +36,33 @@ pub struct Reader {
     csrf: Option<Secret>,
     /// Whether this run has already stamped `used_at`.
     marked_used: bool,
-    /// Whether this run has said that it could not keep the session's changes.
+    write_backs: WriteBacks,
+}
+
+/// A run's writes of its session back to the vault. The read each follows went as
+/// it went, so a failure is a warning, once per run.
+#[derive(Default)]
+struct WriteBacks {
     warned: bool,
+    /// Another process kept the lock for the whole wait. Waiting again after
+    /// every request could hold the run up for minutes, so it writes no more.
+    lock_held: bool,
+}
+
+impl WriteBacks {
+    fn run(&mut self, write: impl FnOnce() -> Result<bool, CliError>) {
+        if self.lock_held {
+            return;
+        }
+        let Err(e) = write() else { return };
+        // The kind of a lock that was held, and of a keychain out of reach,
+        // which a later write in this run does not get past either.
+        self.lock_held = matches!(e.base(), CliError::Upstream(_));
+        if !self.warned {
+            eprintln!("warning: the session's changes were not stored: {}", e.message());
+            self.warned = true;
+        }
+    }
 }
 
 impl Reader {
@@ -56,7 +81,7 @@ impl Reader {
             endpoints: Endpoints::current()?,
             csrf: None,
             marked_used: false,
-            warned: false,
+            write_backs: WriteBacks::default(),
         })
     }
 
@@ -70,17 +95,13 @@ impl Reader {
     }
 
     /// Put the session as it is now back in the vault, unless another sign-in
-    /// replaced it or the profile was removed meanwhile. The read it follows
-    /// went as it went, so a failure is a warning, once per run.
+    /// replaced it or the profile was removed meanwhile.
     fn keep(&mut self) {
         let load = || crate::app::configured(&self.config);
-        let kept = self
-            .store
-            .put_back(load, &self.profile, &self.login, |_| self.login.copy());
-        if let (Err(e), false) = (kept, self.warned) {
-            eprintln!("warning: the session's changes were not stored: {}", e.message());
-            self.warned = true;
-        }
+        self.write_backs.run(|| {
+            self.store
+                .put_back(load, &self.profile, &self.login, |_| self.login.copy())
+        });
     }
 
     fn url(&self, path: &str) -> Result<String, CliError> {
@@ -312,6 +333,33 @@ pub fn meta_content(html: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pk_cli_auth::refresh_lock::RefreshLock;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    /// A lock another process keeps is waited for once in a run. Any other
+    /// failure is over at once, so the next change is tried again.
+    #[test]
+    fn a_lock_that_is_held_is_waited_for_once_in_a_run() {
+        let lock = RefreshLock::for_test().wait_at_most(Duration::from_millis(50));
+        let tried = Cell::new(0);
+        let mut runs = WriteBacks::default();
+        let mut write = |answer: fn() -> Result<bool, CliError>| {
+            runs.run(|| {
+                tried.set(tried.get() + 1);
+                lock.hold(answer)
+            });
+            (tried.get(), runs.warned)
+        };
+        assert_eq!(write(|| Ok(true)), (1, false));
+        assert_eq!(
+            write(|| Err(CliError::Other("the config does not read".into()))),
+            (2, true)
+        );
+        let held = RefreshLock::at(lock.path()).hold(|| Ok([write(|| Ok(true)), write(|| Ok(true))]));
+        assert_eq!(held.unwrap(), [(3, true), (3, true)]);
+        assert_eq!(write(|| Ok(true)), (3, true));
+    }
 
     #[test]
     fn the_csrf_token_comes_from_its_meta_tag() {

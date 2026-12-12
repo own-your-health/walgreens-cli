@@ -36,12 +36,13 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
   open on it. Neither needs the vault's key. With the keychain out of reach
   both stop with nothing removed. `profiles leftovers` lists what no profile in
   the config has, and `--remove` deletes it after asking.
-- A keychain dialog that is denied or not answered stops `auth login` before
+- A keychain dialog that is denied stops `auth login` before
   Walgreens is asked or a window opens, with nothing changed.
+  While it is open, the command waits.
 - Walgreens is not told of a removal: the session ends there by itself.
 - A cookie value never goes on a command line or into a log. No error
   quotes an answer's body.
-- The config file (`0600`) holds the profile names: no secret, no email,
+- The config file (`0600`) holds the profile names and their storage names: no secret, no email,
   no record.
 
 ## What walgreens never does
