@@ -8,9 +8,11 @@
 //! - A redirect to the sign-in page, or a 401, is a session that has ended:
 //!   exit 3, with `auth login` as the remedy. There is no renewal without a
 //!   person: Walgreens has no refresh token a client can use.
-//! - Cookies the answers set go back into the vault.
+//! - Cookies the answers set go back into the vault, while it still has the
+//!   sign-in this run started with.
 
-use pk_cli_config::profile::ProfileName;
+use pk_cli_config::profile::StoredProfile;
+use pk_cli_config::ConfigStore;
 use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::Secret;
 use serde_json::Value;
@@ -26,38 +28,80 @@ pub const CSRF_HEADER: &str = "X-XSRF-TOKEN";
 
 pub struct Reader {
     store: LoginStore,
-    profile: ProfileName,
+    config: ConfigStore,
+    profile: StoredProfile,
     login: Login,
     http: Client,
     pub endpoints: Endpoints,
     csrf: Option<Secret>,
     /// Whether this run has already stamped `used_at`.
     marked_used: bool,
+    write_backs: WriteBacks,
+}
+
+/// A run's writes of its session back to the vault. The read each follows went as
+/// it went, so a failure is a warning, once per run.
+#[derive(Default)]
+struct WriteBacks {
+    warned: bool,
+    /// Another process kept the lock for the whole wait. Waiting again after
+    /// every request could hold the run up for minutes, so it writes no more.
+    lock_held: bool,
+}
+
+impl WriteBacks {
+    fn run(&mut self, write: impl FnOnce() -> Result<bool, CliError>) {
+        if self.lock_held {
+            return;
+        }
+        let Err(e) = write() else { return };
+        // The kind of a lock that was held, and of a keychain out of reach,
+        // which a later write in this run does not get past either.
+        self.lock_held = matches!(e.base(), CliError::Upstream(_));
+        if !self.warned {
+            eprintln!("warning: the session's changes were not stored: {}", e.message());
+            self.warned = true;
+        }
+    }
 }
 
 impl Reader {
-    pub fn open(profile: &ProfileName) -> Result<Reader, CliError> {
+    /// `config` says, when a change of the session is kept, whether the profile
+    /// is still there.
+    pub fn open(profile: &StoredProfile, config: ConfigStore) -> Result<Reader, CliError> {
         let store = LoginStore::open()?;
         let login = store.load(profile)?;
         let http = Client::new(login.user_agent.as_deref())?;
         Ok(Reader {
             store,
+            config,
             profile: profile.clone(),
             login,
             http,
             endpoints: Endpoints::current()?,
             csrf: None,
             marked_used: false,
+            write_backs: WriteBacks::default(),
         })
     }
 
     fn ended(&self) -> CliError {
         CliError::Auth(format!(
             "the Walgreens session stored for profile `{}` has ended",
-            self.profile
+            self.profile.name()
         ))
         .because(Reason::CredentialRefused)
-        .with_remedy(format!("{BIN} auth login --profile {}", self.profile))
+        .with_remedy(format!("{BIN} auth login --profile {}", self.profile.name()))
+    }
+
+    /// Put the session as it is now back in the vault, unless another sign-in
+    /// replaced it or the profile was removed meanwhile.
+    fn keep(&mut self) {
+        let load = || crate::app::configured(&self.config);
+        self.write_backs.run(|| {
+            self.store
+                .put_back(load, &self.profile, &self.login, |_| self.login.copy())
+        });
     }
 
     fn url(&self, path: &str) -> Result<String, CliError> {
@@ -81,14 +125,14 @@ impl Reader {
         if a.status == 401 || signed_out_redirect(&a) {
             // Keep what the answer set, but a refused read is not a use.
             self.login.refused_at = Some(crate::time::now_rfc3339());
-            self.store.put(&self.profile, &self.login)?;
+            self.keep();
             return Err(self.ended());
         }
         if changed {
             // Keep the cookies. Whether the read went through is the
             // caller's to say (`went_through`): a 200 can be a challenge
             // page, and a rate limit or server error says nothing.
-            self.store.put(&self.profile, &self.login)?;
+            self.keep();
         }
         if a.status == 403 && a.text().contains("Access Denied") {
             return Err(CliError::Upstream(
@@ -107,7 +151,7 @@ impl Reader {
         if !self.marked_used {
             self.login.used_at = Some(crate::time::now_rfc3339());
             self.login.refused_at = None;
-            self.store.put(&self.profile, &self.login)?;
+            self.keep();
             self.marked_used = true;
         }
         Ok(())
@@ -289,6 +333,33 @@ pub fn meta_content(html: &str, name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pk_cli_auth::refresh_lock::RefreshLock;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    /// A lock another process keeps is waited for once in a run. Any other
+    /// failure is over at once, so the next change is tried again.
+    #[test]
+    fn a_lock_that_is_held_is_waited_for_once_in_a_run() {
+        let lock = RefreshLock::for_test().wait_at_most(Duration::from_millis(50));
+        let tried = Cell::new(0);
+        let mut runs = WriteBacks::default();
+        let mut write = |answer: fn() -> Result<bool, CliError>| {
+            runs.run(|| {
+                tried.set(tried.get() + 1);
+                lock.hold(answer)
+            });
+            (tried.get(), runs.warned)
+        };
+        assert_eq!(write(|| Ok(true)), (1, false));
+        assert_eq!(
+            write(|| Err(CliError::Other("the config does not read".into()))),
+            (2, true)
+        );
+        let held = RefreshLock::at(lock.path()).hold(|| Ok([write(|| Ok(true)), write(|| Ok(true))]));
+        assert_eq!(held.unwrap(), [(3, true), (3, true)]);
+        assert_eq!(write(|| Ok(true)), (3, true));
+    }
 
     #[test]
     fn the_csrf_token_comes_from_its_meta_tag() {

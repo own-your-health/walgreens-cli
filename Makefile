@@ -49,21 +49,24 @@ dev:
 # Offline smoke test: no network, no real record, and never the real
 # keychain or vault: WALGREENS_KEYCHAIN_SERVICE makes the vault a test one
 # under target/smoke-config with its key in a file there, and
-# WALGREENS_TEST_ROOT points every service at a closed local port.
+# WALGREENS_TEST_ROOT points every service at a closed local port. HOME is
+# there too: a config write takes its lock under it.
 SMOKE_CONFIG := $(CURDIR)/target/smoke-config
 HERMETIC := WALGREENS_KEYCHAIN_SERVICE=piekstra.walgreens.hermetic-tests XDG_CONFIG_HOME=$(SMOKE_CONFIG) \
-	WALGREENS_TEST_ROOT=http://127.0.0.1:9/
+	WALGREENS_TEST_ROOT=http://127.0.0.1:9/ HOME=$(CURDIR)/target/smoke-home
 smoke: build
 	@./target/debug/$(BIN) --version >/dev/null
-	@env -u WALGREENS_PROFILE ./target/debug/$(BIN) info >/dev/null
-	@env -u WALGREENS_PROFILE ./target/debug/$(BIN) completions bash >/dev/null
+	@./target/debug/$(BIN) info >/dev/null
+	@./target/debug/$(BIN) completions bash >/dev/null
 	@rm -rf "$(SMOKE_CONFIG)"
 	@$(HERMETIC) ./target/debug/$(BIN) -q profiles add smoke >/dev/null
 	@$(HERMETIC) ./target/debug/$(BIN) -q auth status --profile smoke --json >/dev/null
+	@$(HERMETIC) ./target/debug/$(BIN) -q auth status --json >/dev/null 2>&1; \
+		test $$? -eq 2 || { echo "smoke: auth status without --profile is not exit 2"; exit 1; }
 	@$(HERMETIC) ./target/debug/$(BIN) -q api POST /account/userInfo --profile smoke --json >/dev/null 2>&1; \
 		test $$? -eq 3 || { echo "smoke: a read without a sign-in did not exit 3"; exit 1; }
 	@for c in "auth login" "auth status" "auth logout" "auth reset" "profiles list" "profiles add" \
-		"profiles remove" "patients list" "fills list" "immunizations list" "records export" api \
+		"profiles rename" "profiles remove" "profiles leftovers" "patients list" "fills list" "immunizations list" "records export" api \
 		"config path" "config show"; do \
 		./target/debug/$(BIN) $$c --help >/dev/null || exit 1; done
 	@echo "smoke ok"

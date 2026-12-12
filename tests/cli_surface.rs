@@ -1,8 +1,7 @@
 //! Black-box tests of the binary's surface. None reaches walgreens.com: each renders
 //! help or info, or is refused by argument checks that run before the vault
 //! or the network is read, or reads an empty test vault. The config
-//! directory is a temp dir, never the developer's, and `WALGREENS_PROFILE`
-//! is cleared. `WALGREENS_KEYCHAIN_SERVICE` is set, so the vault's key is a
+//! directory and `HOME` are temp dirs, never the developer's. `WALGREENS_KEYCHAIN_SERVICE` is set, so the vault's key is a
 //! test file, never a keychain item.
 
 mod support_bin;
@@ -43,7 +42,7 @@ fn cb_in(config: std::path::PathBuf) -> Command {
         // No test reaches walgreens.com: a read that got past its checks would hit
         // this closed port.
         .env("WALGREENS_TEST_ROOT", "http://127.0.0.1:9/")
-        .env_remove("WALGREENS_PROFILE")
+        .env("HOME", tmp())
         .env_remove("NO_COLOR");
     cmd
 }
@@ -63,7 +62,9 @@ const COMMANDS: &[&str] = &[
     "auth reset",
     "profiles list",
     "profiles add",
+    "profiles rename",
     "profiles remove",
+    "profiles leftovers",
     "patients list",
     "fills list",
     "immunizations list",
@@ -127,55 +128,6 @@ fn no_color_is_accepted() {
 }
 
 #[test]
-fn a_login_command_without_a_profile_is_a_usage_error() {
-    for args in [
-        vec!["auth", "status", "--json"],
-        vec!["api", "POST", "/account/userInfo", "--json"],
-    ] {
-        let out = cb().args(&args).assert().code(2);
-        let e = error_of(&out);
-        assert!(e["error"]["message"].as_str().unwrap().contains("home"), "{e}");
-    }
-}
-
-#[test]
-fn a_lone_profile_is_never_picked() {
-    let base = tmp();
-    cb_in(base.clone())
-        .args(["-q", "profiles", "add", "solo"])
-        .assert()
-        .success();
-    cb_in(base).args(["auth", "status"]).assert().code(2);
-}
-
-#[test]
-fn an_unknown_profile_is_a_usage_error() {
-    let out = cb()
-        .args(["auth", "status", "--profile", "nobody", "--json"])
-        .assert()
-        .code(2);
-    assert!(error_of(&out)["error"]["message"].as_str().unwrap().contains("home"));
-}
-
-#[test]
-fn the_variable_is_the_fallback() {
-    cb().env("WALGREENS_PROFILE", "home")
-        .args(["auth", "status", "--json"])
-        .assert()
-        .success()
-        .stdout(predicate::str::contains("\"authenticated\": false"));
-}
-
-#[test]
-fn a_command_without_a_login_takes_no_profile() {
-    for args in [vec!["info"], vec!["profiles", "list"], vec!["config", "path"]] {
-        let mut a = args.clone();
-        a.extend(["--profile", "home"]);
-        cb().args(&a).assert().code(2);
-    }
-}
-
-#[test]
 fn auth_status_without_a_sign_in_says_so() {
     let out = cb()
         .args(["auth", "status", "--profile", "home", "--json"])
@@ -196,17 +148,22 @@ fn auth_logout_without_a_sign_in_removes_nothing() {
         .stdout(predicate::str::contains("\"session_removed\": false"));
 }
 
+/// The vault is not the config's, so a config that cannot be read does not
+/// stop the way out of a lost key.
 #[test]
-fn auth_reset_with_an_unreadable_config_fails_after_the_wipe() {
+fn auth_reset_needs_no_config() {
     let base = configured();
     std::fs::write(base.join("walgreens").join("config.json"), "not json").unwrap();
     let out = cb_in(base)
         .args(["auth", "reset", "--force", "--json"])
         .assert()
-        .code(1);
-    let v = error_of(&out);
-    assert!(v["error"]["message"].as_str().unwrap().contains("still on disk"), "{v}");
-    assert!(v.get("schema").is_none(), "one document: the error");
+        .success();
+    let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(
+        (&v["schema"], &v["removed"]),
+        (&"auth-reset/v1".into(), &0.into()),
+        "{v}"
+    );
 }
 
 #[test]
@@ -288,7 +245,7 @@ fn profiles_add_list_remove() {
     cb_in(base)
         .args(["profiles", "remove", "adult1", "--force"])
         .assert()
-        .code(4);
+        .code(2);
 }
 
 #[test]

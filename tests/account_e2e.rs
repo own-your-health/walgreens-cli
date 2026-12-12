@@ -8,6 +8,9 @@ mod support;
 mod support_bin;
 
 use assert_cmd::Command;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use pk_cli_config::profile::NEWER_KEY;
 use serde_json::Value;
 use support::Mock;
 
@@ -44,7 +47,7 @@ impl World {
         c.env("WALGREENS_KEYCHAIN_SERVICE", "piekstra.walgreens.hermetic-tests")
             .env("XDG_CONFIG_HOME", &self.config)
             .env("WALGREENS_TEST_ROOT", &self.mock.root)
-            .env_remove("WALGREENS_PROFILE")
+            .env("HOME", self.config.join("home"))
             .env_remove("NO_COLOR");
         c
     }
@@ -461,6 +464,129 @@ fn api_reads_one_listed_read() {
         ])
         .assert()
         .success();
+}
+
+/// A run that started with one sign-in never writes over a newer one, which
+/// can be another account's: neither the cookies its answers set nor the
+/// refusal it met. The profile that was removed and added again gets nothing.
+#[test]
+fn a_read_never_writes_over_a_newer_sign_in() {
+    let w = World::signed_in();
+    let words = ["--profile", "home"];
+    let mut commands = [w.cmd(), w.cmd()];
+    commands[0].args(["auth", "logout"]).args(words);
+    commands[1].args(["auth", "login"]).args(words);
+    let (tell, codes) = std::sync::mpsc::channel();
+    w.mock.meanwhile(move || {
+        // A sign-in is told from another by when it was made, to the second.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        for mut c in commands {
+            let _ = tell.send(c.output().unwrap().status.code());
+        }
+    });
+    // The first run's session ended with the second sign-in.
+    w.cmd().args(["patients", "list"]).args(words).assert().code(3);
+    assert_eq!(codes.iter().collect::<Vec<_>>(), [Some(0), Some(0)]);
+    let s = w.json(&["auth", "status"]);
+    assert_eq!(s["session"], "stored", "{s}");
+    assert!(s["refused_at"].is_null() && s["used_at"].is_null(), "{s}");
+    w.json(&["patients", "list"]);
+    assert_eq!(w.mock.sign_ins(), 2);
+
+    let mut commands = [w.cmd(), w.cmd()];
+    commands[0].args(["profiles", "remove", "home", "--force"]);
+    commands[1].args(["profiles", "add", "home"]);
+    let (tell, codes) = std::sync::mpsc::channel();
+    w.mock.meanwhile(move || {
+        for mut c in commands {
+            let _ = tell.send(c.output().unwrap().status.code());
+        }
+    });
+    w.json(&["patients", "list"]);
+    assert_eq!(codes.iter().collect::<Vec<_>>(), [Some(0), Some(0)]);
+    assert_eq!(w.json(&["auth", "status"])["session"], "none");
+}
+
+/// A read whose session could not be put back went through all the same: its
+/// output and exit 0, with one warning however often it tried.
+#[test]
+fn a_read_whose_session_cannot_be_kept_succeeds_with_one_warning() {
+    let w = World::signed_in();
+    let read = |w: &World| {
+        let args = ["fills", "list", "--profile", "home", "--json"];
+        let out = w.cmd().args(args).assert().success().get_output().clone();
+        (out.stdout, String::from_utf8(out.stderr).unwrap())
+    };
+    let (normal, quiet) = read(&w);
+    assert!(!quiet.contains("warning"), "{quiet}");
+    let config = w.config.join("walgreens/config.json");
+    let kept = std::fs::read(&config).unwrap();
+    let broken = config.clone();
+    w.mock
+        .meanwhile(move || std::fs::write(&broken, "not a config").unwrap());
+    let (out, said) = read(&w);
+    assert_eq!(out, normal);
+    let warning = "the session's changes were not stored";
+    assert_eq!(said.matches(warning).count(), 1, "{said}");
+    std::fs::write(&config, kept).unwrap();
+    assert_eq!(w.json(&["auth", "status"])["session"], "stored");
+}
+
+/// What v0.1.1 wrote (`fixtures/written-by-v0.1.1.json`) is read with no
+/// sign-in and no new key. A rename moves none of it, and the config keeps the
+/// shape v0.1.1 reads until then.
+#[test]
+fn what_v0_1_1_stored_works_without_a_new_sign_in() {
+    let w = World {
+        mock: Mock::start(),
+        config: tmp(),
+    };
+    w.mock.restore_session();
+    let old: Value = serde_json::from_str(include_str!("fixtures/written-by-v0.1.1.json")).unwrap();
+    let vault = w.config.join("walgreens/vault");
+    std::fs::create_dir_all(vault.join("test-keys")).unwrap();
+    let config = w.config.join("walgreens/config.json");
+    std::fs::write(&config, old["config"].to_string()).unwrap();
+    for (file, sealed) in old["vault"].as_object().unwrap() {
+        let bytes = STANDARD.decode(sealed.as_str().unwrap()).unwrap();
+        std::fs::write(vault.join(file), bytes).unwrap();
+    }
+    let key = vault.join("test-keys/vault-key");
+    std::fs::write(&key, old["vault_key"].as_str().unwrap()).unwrap();
+    let files = || {
+        let all = std::fs::read_dir(&vault).unwrap();
+        let mut all: Vec<String> = all.map(|f| f.unwrap().file_name().into_string().unwrap()).collect();
+        all.retain(|f| !f.starts_with('.'));
+        all.sort();
+        all
+    };
+    let before = files();
+    let reads = |profile: &str| {
+        let words = ["patients", "list", "--profile", profile];
+        w.cmd().args(words).assert().success();
+    };
+    reads("adult1");
+    let raw = || std::fs::read_to_string(&config).unwrap();
+    assert!(
+        !raw().contains(NEWER_KEY) && !raw().contains("storage_name"),
+        "{}",
+        raw()
+    );
+
+    w.cmd()
+        .args(["profiles", "rename", "adult1", "home"])
+        .assert()
+        .success();
+    reads("home");
+    assert_eq!(files(), before);
+    assert_eq!(
+        std::fs::read_to_string(&key).unwrap(),
+        old["vault_key"].as_str().unwrap()
+    );
+    assert!(raw().contains(NEWER_KEY));
+    let left = w.cmd().args(["profiles", "leftovers", "--json"]).assert().success();
+    let left: Value = serde_json::from_slice(&left.get_output().stdout).unwrap();
+    assert_eq!(left["leftovers"], serde_json::json!([]), "{left}");
 }
 
 #[test]

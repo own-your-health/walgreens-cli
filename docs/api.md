@@ -33,8 +33,7 @@ The sign-in is behind Akamai's bot manager (`_abck`, `bm_sz`, `ak_bmsc`,
 A refused attempt seems to raise the account's risk score: the refusal
 right after the HTTP attempt was in a window that otherwise worked. So
 walgreens never signs in itself. `auth login` hands the sign-in to the
-person, through pk-cli-browser's `Launch::sign_in_without_port` (cli-common
-v0.40.0):
+person, through pk-cli-browser's `Launch::sign_in_without_port`:
 
 1. First it reads `/account/userInfo` with the stored cookies, if any. A
    200 with a `profileId` keeps them: no window opens, since in a Chrome
@@ -55,7 +54,7 @@ v0.40.0):
    `about:blank` and its own settings page alone, and closes before the
    sign-in window opens.
 3. Chrome opens on `/login.jsp` in the profile walgreens keeps for the
-   login, `~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`,
+   login, `~/Library/Application Support/piekstra.walgreens/browser-profile-<STORAGE_NAME>`,
    with no debugging port and no automation flags. The person signs in.
 4. The crate reads the profile's cookie database (names and creation times
    only) every 2 seconds until a `jwt` for `walgreens.com` newer than the
@@ -112,14 +111,18 @@ minutes have passed since its last use. It sends no request to find out.
 | `stored` | true | a session is stored and was used within 30 minutes |
 | `likely_ended` | false | one is stored, last used longer ago: sign in before reading |
 | `ended` | false | the site refused it on the last read (a 401 or the sign-in page): sign in |
-| `unreadable` | false | an entry is stored that this walgreens cannot read: `auth logout`, then sign in |
+| `unreadable` | false | an entry is stored that can never be read: `auth login` replaces it |
+
+With a keychain that does not give the vault's key, or with the key lost,
+`auth status` is an error and prints no state.
 
 `used_at` moves only when a read goes through: the account page carried
 its CSRF token, or an answer was the JSON asked for. A refused read sets
 `refused_at` instead, and so does an `auth login` whose check finds the
 stored session signed out. It is cleared by a new sign-in, by a later read
 that goes through, or by `auth login` finding the stored session still
-signed in. A rate limit or a server error changes neither. It also carries
+signed in. A rate limit or a server error changes neither. A run writes
+neither over a sign-in newer than the one it read. `auth status` also carries
 `signed_in_at`, `used_at`, `refused_at`, `minutes_since_use`,
 `likely_ended`, `renews_itself` (always false) and `browser_profile`
 (whether the kept Chrome profile exists). For medrec's refresh policy it

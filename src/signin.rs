@@ -13,7 +13,7 @@
 
 use std::time::{Duration, Instant};
 
-use pk_cli_config::profile::ProfileName;
+use pk_cli_config::profile::{ProfileName, StorageName, StoredProfile};
 use pk_cli_core::{CliError, Reason};
 
 use crate::cli::BIN;
@@ -37,7 +37,7 @@ pub struct Signed {
 pub trait SignIn {
     /// One sign-in, by the person, for `profile`. Never retried: a refused
     /// sign-in raises the bot manager's risk score.
-    fn sign_in(&self, profile: &ProfileName, timeout: Duration, quiet: bool) -> Result<Signed, CliError>;
+    fn sign_in(&self, profile: &StoredProfile, timeout: Duration, quiet: bool) -> Result<Signed, CliError>;
 }
 
 /// The sign-in for these endpoints.
@@ -51,25 +51,29 @@ pub fn for_endpoints(endpoints: &Endpoints) -> Box<dyn SignIn> {
     }
 }
 
-/// The Chrome profile kept for a login: its name under walgreens's data
-/// directory (`pk_cli_browser::Launch::profile_name`).
-pub fn browser_profile(profile: &ProfileName) -> String {
-    profile.as_str().to_string()
-}
-
-/// Remove the login's Chrome profile (`auth logout`, `profiles remove`).
-/// Whether there was one. A test run never touches the real one.
-pub fn forget_browser_profile(profile: &ProfileName) -> Result<bool, CliError> {
+/// Remove a login's kept Chrome profile (`pk_cli_browser::Launch::profile_name`,
+/// named by its storage name). Whether there was one. A test run never touches
+/// the real one.
+pub fn forget_browser_profile(storage: &StorageName) -> Result<bool, CliError> {
     if crate::session::hermetic() {
         return Ok(false);
     }
-    pk_cli_browser::forget_named_profile(BIN, &browser_profile(profile))
+    pk_cli_browser::forget_named_profile(BIN, storage)
         .map_err(|e| CliError::Other(format!("removing the Chrome profile: {e}")))
 }
 
+/// Every Chrome profile walgreens keeps, whichever config its login is in. A
+/// test run sees none.
+pub fn browser_profiles() -> Result<Vec<StorageName>, CliError> {
+    if crate::session::hermetic() {
+        return Ok(Vec::new());
+    }
+    Ok(pk_cli_browser::named_profiles(BIN)?)
+}
+
 /// Whether the login's Chrome profile exists.
-pub fn browser_profile_exists(profile: &ProfileName) -> bool {
-    !crate::session::hermetic() && pk_cli_browser::named_profile_exists(BIN, &browser_profile(profile)).unwrap_or(false)
+pub fn browser_profile_exists(storage: &StorageName) -> bool {
+    !crate::session::hermetic() && pk_cli_browser::named_profile_exists(BIN, storage).unwrap_or(false)
 }
 
 /// What `auth login` adds after a sign-in that did not finish. The browser
@@ -95,15 +99,15 @@ pub fn again(profile: &ProfileName) -> String {
 struct Browser;
 
 impl SignIn for Browser {
-    fn sign_in(&self, profile: &ProfileName, timeout: Duration, quiet: bool) -> Result<Signed, CliError> {
+    fn sign_in(&self, profile: &StoredProfile, timeout: Duration, quiet: bool) -> Result<Signed, CliError> {
         use pk_cli_browser::{capture, Capture, Confirm, HostRule, Launch, SignInWait};
 
         let endpoints = Endpoints::production();
         let launch = Launch::new(BIN)
             .url(LOGIN_URL)
-            .profile_name(browser_profile(profile))
+            .profile_name(profile.storage())
             .quiet(quiet)
-            .login_hint(format!("{BIN} auth login --profile {profile}"))
+            .login_hint(format!("{BIN} auth login --profile {}", profile.name()))
             .sign_in_without_port(SignInWait::new(COOKIE_DOMAIN, SIGNED_IN_COOKIE));
         let host = HostRule::domain(COOKIE_DOMAIN).map_err(CliError::from)?;
         // The jar the check found signed in, with the cookies its answers
@@ -143,7 +147,7 @@ impl SignIn for Browser {
                     .unwrap_or_else(|| jar_of(&c));
                 confirm(jar, c.user_agent().map(str::to_string))
             }
-            Err(e) => Err(from_browser(e, profile, quiet)),
+            Err(e) => Err(from_browser(e, profile.name(), quiet)),
         }
     }
 }
@@ -230,7 +234,7 @@ struct TestSite {
 }
 
 impl SignIn for TestSite {
-    fn sign_in(&self, _profile: &ProfileName, _timeout: Duration, _quiet: bool) -> Result<Signed, CliError> {
+    fn sign_in(&self, _profile: &StoredProfile, _timeout: Duration, _quiet: bool) -> Result<Signed, CliError> {
         let url = format!("{}/__test/browser-sign-in", self.site);
         let a = Client::new(None)?.send(Request::get(&url))?;
         let mut jar = Jar::new();
