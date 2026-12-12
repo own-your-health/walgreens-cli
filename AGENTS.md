@@ -10,12 +10,12 @@ tags.
 | File | What it owns |
 |---|---|
 | `src/cli.rs` | The command tree |
-| `src/app.rs` | Dispatch; `profiles`, `config`, `info` |
+| `src/app.rs` | Dispatch; `Host`, what `profiles` removes and lists; `config`, `info` |
 | `src/signin.rs` | The sign-in hand-off: the one seam between `auth login` and Chrome |
 | `src/http.rs` | The host, the test root override, one HTTP client |
 | `src/wag.rs` | `Reader`: reads with the session's cookies and the CSRF token |
 | `src/auth.rs` | `auth *` and `api` |
-| `src/session.rs` | The vault entries (the one seam that knows where secrets live) |
+| `src/session.rs` | The vault entries (the one seam that knows where secrets live), what is held (`Held`), and the lock around each write and removal |
 | `src/site.rs` | The site's answers: the holder, the fills, the immunizations |
 | `src/records.rs` | The FHIR mapping and the records stream |
 | `src/read.rs` | `patients`, `fills`, `immunizations`, `records export` |
@@ -34,9 +34,18 @@ tags.
 
 ## Profiles
 
-Every command that uses a sign-in needs `--profile` (`WALGREENS_PROFILE`).
-There is no default, and a lone profile is never picked. The vault entry
-and the kept Chrome profile are named after the profile.
+Every command that uses a sign-in needs `--profile` (medical-common DESIGN.md
+§1.1). There is no default, and a lone profile is never picked. `profiles` is
+cli-common's.
+
+The vault entry and the kept Chrome profile are named by
+`StoredProfile::storage()`, never by the profile's name, which a rename
+changes. The entry is the bare storage name, as every release has written it,
+so `LoginStore::leftovers` counts the entries itself. Each write goes through
+`LoginStore::lock`, which is not re-entrant. A read keeps what it changed with
+`put_back`, only over the sign-in it read (`Login::same_sign_in`). Only
+`Held::Lost` may be replaced or removed unread: an error is a keychain that did
+not give the key, and stops a command with nothing changed.
 
 ## Walgreens
 
@@ -55,6 +64,9 @@ browser. `WALGREENS_KEYCHAIN_SERVICE` makes the vault a test one with its
 key in a file. `WALGREENS_TEST_ROOT` points the site at the mock in
 `tests/support`, on 127.0.0.1, whose `/__test/browser-sign-in` stands in for
 the person's browser. Nothing a test runs opens a window or a dialog.
+
+`tests/profile_required.rs` is the command table, with pk-med-records' tests of
+§1.1.
 
 ## Shipping
 

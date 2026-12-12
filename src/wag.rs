@@ -8,9 +8,11 @@
 //! - A redirect to the sign-in page, or a 401, is a session that has ended:
 //!   exit 3, with `auth login` as the remedy. There is no renewal without a
 //!   person: Walgreens has no refresh token a client can use.
-//! - Cookies the answers set go back into the vault.
+//! - Cookies the answers set go back into the vault, while it still has the
+//!   sign-in this run started with.
 
-use pk_cli_config::profile::ProfileName;
+use pk_cli_config::profile::StoredProfile;
+use pk_cli_config::ConfigStore;
 use pk_cli_core::{CliError, Reason};
 use pk_cli_secrets::Secret;
 use serde_json::Value;
@@ -26,38 +28,59 @@ pub const CSRF_HEADER: &str = "X-XSRF-TOKEN";
 
 pub struct Reader {
     store: LoginStore,
-    profile: ProfileName,
+    config: ConfigStore,
+    profile: StoredProfile,
     login: Login,
     http: Client,
     pub endpoints: Endpoints,
     csrf: Option<Secret>,
     /// Whether this run has already stamped `used_at`.
     marked_used: bool,
+    /// Whether this run has said that it could not keep the session's changes.
+    warned: bool,
 }
 
 impl Reader {
-    pub fn open(profile: &ProfileName) -> Result<Reader, CliError> {
+    /// `config` says, when a change of the session is kept, whether the profile
+    /// is still there.
+    pub fn open(profile: &StoredProfile, config: ConfigStore) -> Result<Reader, CliError> {
         let store = LoginStore::open()?;
         let login = store.load(profile)?;
         let http = Client::new(login.user_agent.as_deref())?;
         Ok(Reader {
             store,
+            config,
             profile: profile.clone(),
             login,
             http,
             endpoints: Endpoints::current()?,
             csrf: None,
             marked_used: false,
+            warned: false,
         })
     }
 
     fn ended(&self) -> CliError {
         CliError::Auth(format!(
             "the Walgreens session stored for profile `{}` has ended",
-            self.profile
+            self.profile.name()
         ))
         .because(Reason::CredentialRefused)
-        .with_remedy(format!("{BIN} auth login --profile {}", self.profile))
+        .with_remedy(format!("{BIN} auth login --profile {}", self.profile.name()))
+    }
+
+    /// Put the session as it is now back in the vault, unless another sign-in
+    /// replaced it or the profile was removed meanwhile. The read it follows
+    /// went as it went, so a failure is a warning, once per run.
+    fn keep(&mut self) {
+        let load = || crate::app::configured(&self.config);
+        let kept = self
+            .store
+            .put_back(load, &self.profile, &self.login, |_| self.login.copy());
+        if let (Err(e), false) = (kept, self.warned) {
+            eprintln!("warning: the session's changes were not stored: {}", e.message());
+            self.warned = true;
+        }
     }
 
     fn url(&self, path: &str) -> Result<String, CliError> {
@@ -81,14 +104,14 @@ impl Reader {
         if a.status == 401 || signed_out_redirect(&a) {
             // Keep what the answer set, but a refused read is not a use.
             self.login.refused_at = Some(crate::time::now_rfc3339());
-            self.store.put(&self.profile, &self.login)?;
+            self.keep();
             return Err(self.ended());
         }
         if changed {
             // Keep the cookies. Whether the read went through is the
             // caller's to say (`went_through`): a 200 can be a challenge
             // page, and a rate limit or server error says nothing.
-            self.store.put(&self.profile, &self.login)?;
+            self.keep();
         }
         if a.status == 403 && a.text().contains("Access Denied") {
             return Err(CliError::Upstream(
@@ -107,7 +130,7 @@ impl Reader {
         if !self.marked_used {
             self.login.used_at = Some(crate::time::now_rfc3339());
             self.login.refused_at = None;
-            self.store.put(&self.profile, &self.login)?;
+            self.keep();
             self.marked_used = true;
         }
         Ok(())

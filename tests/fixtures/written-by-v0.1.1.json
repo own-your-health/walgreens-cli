@@ -1,0 +1,14 @@
+{
+  "synthetic": "Written by walgreens v0.1.1's own code (LoginStore::put, ConfigStore::save) with dummy values. vault_key is the vault's key, made for this file.",
+  "config": {
+    "profiles": {
+      "adult1": {},
+      "adult2": {}
+    }
+  },
+  "vault": {
+    "2e8b35cb8a2c2e5e62edcdc5d19ad371e24992e49f7f3ab52b980beced8c0608.pkv": "UEtWMWM2PZ5zIOX7miXer5cS5ZSoPIrGtrXR+Wkji3tRG+kXXh2OmZRXK/Ugp2jPeqhI9mlnv2jOFMg7HolAbeuw/QOptgJtQwnWaIRYTdOfjdegwSNiq5NI6sIvrYt45+V5kUBABBRz9AvKewy86dfwc8TEHymvsQkB2Qz1dPHMF/auUaK6qsMB4xmGun+1bWQcMEt7ZePI1xIZX1Y04kLzZ0ls6YIE5ejQ0KrbkMFO8HPwBuNz4yXU4PCNHfJA7IseAEbAkkuZcXcY/OfUhJMWmiRMzajlschRckSwQCL5U9d9bD5YSiKhoH/dOLmbCpb3pQ==",
+    "fa8e526192b0c0e4632e24d1b688888e66b8eb1774caa9a8f84e8061c910121d.pkv": "UEtWMQ8mg8L0yDdohUWOR8Qfq2vXp2SMdOEVhDu/WBueNLX/NTOTDs/Yu4D8exLcXR6oPb18/SdfJ/SxaQ4sStb/Te6kzB0Ktl8PSjHSrcIZiWe5Too2JpVvDc2YLrSoRZixX96+pN1OZQqJecpcs9yEKF29r0Pwus3Tb/k4EZ8UwXzRtGofaNRkr2n8o8NVEBJnNEfNbjiGECK2j683VDL63uJCONVy3n7DKLde299f6NCVTgT3o14F6JSVrNLDVLgZQe/snJ4EBWCtShbQw0vxvJuwCnjK7veygsaBqFlN73Hj8SQTE/9QLLap09LL7TC77w=="
+  },
+  "vault_key": "{\"format\":1,\"key\":\"abababababababababababababababababababababababababababababababab\"}"
+}

@@ -48,7 +48,7 @@ and opens no window; to sign in again anyway, `walgreens auth logout
 --profile <PROFILE>` first.
 
 The Chrome profile is kept for the login at
-`~/Library/Application Support/piekstra.walgreens/browser-profile-<PROFILE>`.
+`~/Library/Application Support/piekstra.walgreens/browser-profile-<STORAGE_NAME>`.
 walgreens sets it to continue where it left off, so **it keeps the
 session's cookies on disk** between runs, until `walgreens auth logout
 --profile <PROFILE>` (or `profiles remove`, or `auth reset`) deletes it.
@@ -84,7 +84,7 @@ gh release download --repo own-your-health/walgreens-cli --pattern "walgreens-$t
 Or from source, at a tag:
 
 ```sh
-cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.1.1 --locked
+cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.2.0 --locked
 ```
 
 `walgreens self-update` moves to the newest release.
@@ -100,9 +100,11 @@ walgreens immunizations list --profile me
 walgreens records export --profile me --patient <ID> --ndjson | medrec import --from walgreens
 ```
 
-Every command that reads the account needs `--profile` (or
-`WALGREENS_PROFILE`). There is no default profile, and a lone profile is
-never picked. Every command takes `--json`.
+Every command that uses a sign-in needs `--profile <NAME>`, before or after the
+command. Without it the command is exit 2 and lists the configured profiles,
+before the keychain is read or a request made. There is no default, no
+environment variable names one, and a lone profile is never picked. Every
+command takes `--json`.
 
 ## Records
 
@@ -125,7 +127,7 @@ Family members whose prescriptions the account manages are not read.
 | Command | |
 |---|---|
 | `auth login\|status\|logout\|reset` | the session, kept in an encrypted vault whose key is in the keychain |
-| `profiles list\|add\|remove` | one profile per Walgreens account |
+| `profiles list\|add\|rename\|remove\|leftovers` | one profile per Walgreens account (profile-list/v1, profile-change/v1, profile-leftovers/v1) |
 | `patients list` | the account holder (patient-list/v1) |
 | `fills list [--since] [--until]` | the fills (fill-list/v1) |
 | `immunizations list` | the immunizations (immunization-list/v1) |
@@ -133,10 +135,51 @@ Family members whose prescriptions the account manages are not read.
 | `api <METHOD> <PATH>` | one of the reads `docs/api.md` lists, as it answers |
 | `config path\|show`, `self-update`, `completions`, `info` | the family's standard commands |
 
-Exit codes: 0 ok, 1 a local failure (Chrome would not start or quit, the
-Chrome profile is busy or broken), 2 usage, 3 sign-in needed, 4 not found,
-5 Walgreens failed or answered nothing clear, 6 confirmation needed, 130 a
-sign-in interrupted with Ctrl-C.
+| Exit code | When |
+| --- | --- |
+| 0 | ok |
+| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or its dialog was denied (`error.reason` is `key_not_read`, and nothing is lost: run the command again) |
+| 2 | usage |
+| 3 | sign-in needed. Or the keychain refused the read, or nobody answered its dialog (`error.reason` is `key_not_read`): what is stored is kept, so run the same command again and allow it |
+| 4 | not found |
+| 5 | Walgreens failed or answered nothing clear; the keychain is out of reach; or another walgreens held the session lock for too long. After that last one `auth logout` has deleted the session: run it again to finish |
+| 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
+| 130 | a sign-in interrupted with Ctrl-C |
+
+## Profiles
+
+A storage name is a profile's own and never changes: the name the profile was
+added with, or for one added since `profiles rename` came, that name and 16
+random hex digits (`storage_name` in the config). So a profile removed and
+added again, or a config made anew, starts signed out.
+
+`profiles leftovers` lists what is kept that no profile in this config has, and
+`--remove <STORAGE_NAME>` deletes one after asking. Another `--config` of yours
+may still use a listed one.
+
+`auth logout` removes the session, then the Chrome profile. `profiles remove`
+starts with the Chrome profile and, while Chrome is open on it, removes
+nothing. `auth reset` removes every session, the vault's key and every Chrome
+profile walgreens keeps, for every `--config`: they share one vault.
+
+### Upgrading
+
+Nothing to do for sign-ins: the profiles you have keep their names,
+sessions and Chrome profiles and settings. Scripts change where they relied on one of these:
+
+- `WALGREENS_PROFILE` is not read. Pass `--profile`.
+- `profiles add` and `profiles remove` print `profile-change/v1`.
+- `profiles add` of a configured profile is exit 2 (it was 0), and `profiles
+  remove` of one that is not is exit 2 (it was 4). A setup step that may run
+  twice checks `profiles list --json` first.
+- `auth reset` removes the Chrome profiles of every `--config`, not only this
+  one's, and no longer fails when the config cannot be read.
+
+Going back to v0.1.1 works until a profile is added or renamed. After that
+v0.1.1 refuses the config (exit 1, "was written by a newer version") and
+changes nothing. Before going back, remove each profile added since and rename
+each renamed one back, with this release. A profile removed for this is added
+and signed in again there.
 
 ## License
 

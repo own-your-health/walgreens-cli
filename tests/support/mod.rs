@@ -46,6 +46,8 @@ pub struct State {
     pub outage: Option<u16>,
     /// The account page answers 200 with a challenge page and no token.
     pub challenge: bool,
+    /// Run once, while the next read is being answered.
+    pub meanwhile: Option<Box<dyn FnOnce() + Send>>,
 }
 
 pub struct Mock {
@@ -63,7 +65,8 @@ impl Mock {
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                handle(stream, &shared);
+                let shared = shared.clone();
+                std::thread::spawn(move || handle(stream, &shared));
             }
         });
         Mock { root, state }
@@ -104,6 +107,13 @@ impl Mock {
 
     pub fn break_immunizations(&self) {
         self.state.lock().unwrap().immunizations_broken = true;
+    }
+
+    /// What another walgreens does while the next read is being answered, with
+    /// the session that read came with. It runs on the mock's thread, where a
+    /// failed assertion fails no test: send what it found back.
+    pub fn meanwhile(&self, change: impl FnOnce() + Send + 'static) {
+        self.state.lock().unwrap().meanwhile = Some(Box::new(change));
     }
 
     pub fn sign_ins(&self) -> usize {
@@ -221,6 +231,13 @@ fn handle(mut stream: TcpStream, state: &Arc<Mutex<State>>) {
         .unwrap()
         .requests
         .push(format!("{} {}", req.method, req.path));
+    let meanwhile = match req.path.starts_with("/__test/") {
+        true => None,
+        false => state.lock().unwrap().meanwhile.take(),
+    };
+    if let Some(change) = meanwhile {
+        change();
+    }
     let resp = route(&req, state);
     let mut out = format!(
         "HTTP/1.1 {} X\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
@@ -274,10 +291,15 @@ fn route(req: &Req, state: &Arc<Mutex<State>>) -> Resp {
         if s.sign_in_fails {
             return json_resp(200, "{}");
         }
-        s.jwt = JWT.into();
+        // Each sign-in is a session of its own, and ends the one before.
+        s.jwt = match s.sign_ins {
+            1 => JWT.into(),
+            n => format!("{JWT}-{n}"),
+        };
+        let jwt = s.jwt.clone();
         let mut r = json_resp(200, "{}");
         for c in [
-            format!("jwt={JWT}; Path=/; Secure; HttpOnly"),
+            format!("jwt={jwt}; Path=/; Secure; HttpOnly"),
             "session_id=example-session; Path=/; Secure".into(),
             "XSRF-TOKEN=example-xsrf-cookie; Path=/; Secure; HttpOnly".into(),
             "profileId=0000001; Path=/; Secure".into(),

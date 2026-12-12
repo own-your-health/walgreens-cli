@@ -4,10 +4,24 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use clap_complete::Shell;
+use pk_cli_config::profile::command::ProfilesWithoutAdopt;
+use pk_cli_config::profile::{FlagHelp, ProfileFlag};
 use pk_cli_core::CommonArgs;
 use pk_cli_selfupdate::SelfUpdateArgs;
 
 pub const BIN: &str = "walgreens";
+
+/// What `--profile`'s help says.
+pub struct Help;
+
+impl FlagHelp for Help {
+    const ABOUT: &'static str =
+        "The login to use, one per Walgreens account. Every command that uses a sign-in (auth, \
+                                 patients, fills, immunizations, records, api) requires it, except `auth reset`, \
+                                 which covers every profile; `auth reset` and the other commands refuse it. There is \
+                                 no default.";
+    const SIGN_IN: &'static str = "auth login --profile <NAME>";
+}
 
 /// A Walgreens pharmacy account's own records: prescription fills and
 /// immunizations. Read-only; unofficial, not affiliated with or endorsed by
@@ -22,15 +36,8 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub config: Option<PathBuf>,
 
-    /// Read as this profile: one Walgreens login, added with `walgreens
-    /// profiles add <NAME>`. There is no default profile.
-    #[arg(long, global = true, env = "WALGREENS_PROFILE", value_name = "NAME")]
-    pub profile: Option<String>,
-
-    /// Whether --profile was given as a flag rather than through
-    /// WALGREENS_PROFILE (`source::given_on_line`).
-    #[arg(skip)]
-    pub profile_flag: bool,
+    #[command(flatten)]
+    pub profile: ProfileFlag<Help>,
 
     #[command(subcommand)]
     pub command: Command,
@@ -41,9 +48,11 @@ pub enum Command {
     /// The Walgreens sign-in: one per --profile.
     #[command(subcommand)]
     Auth(AuthCmd),
-    /// The logins: one profile per Walgreens account (profile-list/v1).
+    /// The logins: one profile per Walgreens account: list, add,
+    /// rename and remove them, and list what no profile has
+    /// (profile-list/v1, profile-change/v1, profile-leftovers/v1).
     #[command(subcommand)]
-    Profiles(ProfilesCmd),
+    Profiles(ProfilesWithoutAdopt),
     /// The person the account belongs to (patient-list/v1).
     #[command(subcommand)]
     Patients(PatientsCmd),
@@ -82,7 +91,7 @@ pub enum AuthCmd {
     /// then reopens it briefly to copy the cookies. walgreens never sees or
     /// stores the password. The Chrome profile is kept, with the session's
     /// cookies, at ~/Library/Application Support/piekstra.walgreens/
-    /// browser-profile-<PROFILE> until `auth logout`. A session that still
+    /// browser-profile-<STORAGE_NAME> until `auth logout`. A session that still
     /// works is kept, and no window opens; `auth logout` first signs in
     /// anew. A new sign-in replaces the session
     /// stored for the profile. Outside the browser a session lasts about 10
@@ -95,9 +104,9 @@ pub enum AuthCmd {
     /// (auth-logout/v1).
     Logout,
     /// Remove every stored session, the vault's key from the keychain, and
-    /// every configured profile's kept Chrome profile (auth-reset/v1). A
-    /// Chrome profile it cannot remove, or a config it cannot read to list
-    /// them, is exit 1 after the vault is cleared. Asks first; without a terminal it needs --force
+    /// every kept Chrome profile, whichever --config they are of
+    /// (auth-reset/v1). A Chrome profile it cannot remove is exit 1 after the
+    /// vault is cleared. Asks first; without a terminal it needs --force
     /// (exit 6).
     Reset {
         /// Do not ask.
@@ -111,24 +120,6 @@ pub struct LoginCmd {
     /// How long to wait for the sign-in, in seconds.
     #[arg(long, value_name = "SECONDS", default_value_t = 600)]
     pub timeout: u64,
-}
-
-#[derive(Subcommand, Debug)]
-pub enum ProfilesCmd {
-    /// The configured profiles, by name (profile-list/v1).
-    #[command(visible_alias = "ls")]
-    List,
-    /// Add a profile: 1 to 32 lowercase letters, digits, `-` or `_`,
-    /// starting with a letter or a digit (profile-add/v1).
-    Add { name: String },
-    /// Remove a profile with the session stored for it (profile-remove/v1).
-    /// Asks first; without a terminal it needs --force (exit 6).
-    Remove {
-        name: String,
-        /// Do not ask.
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 #[derive(Subcommand, Debug)]
