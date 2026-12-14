@@ -85,25 +85,21 @@ pub fn main() {
         libc::signal(libc::SIGPIPE, libc::SIG_DFL);
     }
     let cli = Cli::parse();
-    // `auth key` prints its own report; its exit code is the report's.
-    if let Command::Auth(AuthCmd::Key(args)) = &cli.command {
-        match auth_key(&cli, args) {
-            Ok(0) => return,
-            Ok(code) => std::process::exit(code),
-            Err(e) => std::process::exit(output::fail(&e, cli.common.json)),
-        }
-    }
-    if let Err(e) = run(&cli) {
-        // An export that failed before its stream began: after the line people
-        // read, its `--json` document as stderr's last line, for medrec to
-        // read its reason (medical-common v0.6.20). One that failed after
-        // the header ended its stream and exited already.
-        if let Command::Records(RecordsCmd::Export(args)) = &cli.command {
-            if args.ndjson {
-                std::process::exit(pk_med_records::fail_before_header(&e));
+    match run(&cli) {
+        Ok(0) => {}
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            // An export that failed before its stream began: after the line
+            // people read, its `--json` document as stderr's last line, for
+            // medrec to read its reason (medical-common v0.6.20). One that
+            // failed after the header ended its stream and exited already.
+            if let Command::Records(RecordsCmd::Export(args)) = &cli.command {
+                if args.ndjson {
+                    std::process::exit(pk_med_records::fail_before_header(&e));
+                }
             }
+            std::process::exit(output::fail(&e, cli.common.json));
         }
-        std::process::exit(output::fail(&e, cli.common.json));
     }
 }
 
@@ -116,12 +112,15 @@ pub fn auth_key(cli: &Cli, args: &pk_cli_auth::key::KeyArgs) -> Result<i32, CliE
     Ok(check.emit(cli.common.json))
 }
 
-pub fn run(cli: &Cli) -> Result<(), CliError> {
+/// The command; `Ok` with the exit code to end with: a report's own
+/// (`auth key`), else 0.
+pub fn run(cli: &Cli) -> Result<i32, CliError> {
     let ctx = Ctx {
         cli,
         store: config_store(cli),
     };
-    match &cli.command {
+    let done = match &cli.command {
+        Command::Auth(AuthCmd::Key(args)) => return auth_key(cli, args),
         Command::Auth(AuthCmd::Reset { force }) => {
             ctx.no_profile("auth reset")?;
             // Asks, or needs --force (exit 6), before the vault is opened.
@@ -135,19 +134,17 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
             let browsers = || crate::auth::forget_kept_browser_profiles(ctx.quiet());
             pk_cli_auth::reset::Reset::new(BIN, "Walgreens", store.vault(), &store.lock)
                 .profiles(&load)
-                .count_as("sessions_removed")
+                // 0.x's name for `entries_removed`, kept for this version and marked
+                // deprecated; it goes at the next minor.
+                .count_as("removed")
                 .also_as("browser_profiles_removed", "kept Chrome profiles", &browsers)
                 .run(&pk_cli_auth::reset::ResetArgs { force: *force }, &cli.common)
         }
-        Command::Auth(cmd) => {
-            let profile = ctx.profile()?;
-            match cmd {
-                AuthCmd::Login(args) => crate::auth::login(args, &profile, ctx.json(), ctx.quiet(), || ctx.profiles()),
-                AuthCmd::Status => crate::auth::status(&profile, ctx.json(), ctx.quiet()),
-                AuthCmd::Logout => crate::auth::logout(&profile, ctx.json(), ctx.quiet()),
-                AuthCmd::Reset { .. } | AuthCmd::Key(_) => unreachable!("handled above"),
-            }
+        Command::Auth(AuthCmd::Login(args)) => {
+            crate::auth::login(args, &ctx.profile()?, ctx.json(), ctx.quiet(), || ctx.profiles())
         }
+        Command::Auth(AuthCmd::Status) => crate::auth::status(&ctx.profile()?, ctx.json(), ctx.quiet()),
+        Command::Auth(AuthCmd::Logout) => crate::auth::logout(&ctx.profile()?, ctx.json(), ctx.quiet()),
         Command::Api(args) => {
             // The read first, so anything else never reaches the vault.
             let (_, body) = crate::auth::check_api(&args.method, &args.path, args.body.as_deref())?;
@@ -201,7 +198,8 @@ pub fn run(cli: &Cli) -> Result<(), CliError> {
             output::json(&serde_json::to_value(info()).expect("CliInfo serializes"));
             Ok(())
         }
-    }
+    };
+    done.map(|()| 0)
 }
 
 /// `info`: cli-info/v1, with the health-records/v1 profile and `login-profiles`, since every command that reads the

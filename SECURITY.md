@@ -38,7 +38,8 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
   the config has, and `--remove` deletes it after asking.
 - A keychain dialog that is denied stops `auth login` before
   Walgreens is asked or a window opens, with nothing changed.
-  While it is open, the command waits.
+  While it is open, the command waits at a terminal; without one it waits
+  60 seconds and ends with exit 3 (`key_not_read`), nothing changed.
 - Walgreens is not told of a removal: the session ends there by itself.
 - A cookie value never goes on a command line or into a log. No error
   quotes an answer's body.

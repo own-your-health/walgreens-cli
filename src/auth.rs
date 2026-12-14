@@ -1,4 +1,5 @@
-//! `auth login`, `auth status`, `auth logout`, `auth reset`, and `api`.
+//! `auth login`, `auth status`, `auth logout` and `api`; the kept Chrome
+//! profiles `auth reset` removes beside cli-common's reset, in `app`.
 
 use std::time::Duration;
 

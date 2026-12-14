@@ -139,17 +139,18 @@ Family members whose prescriptions the account manages are not read.
 | Exit code | When |
 | --- | --- |
 | 0 | ok |
-| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or the key was not given: its dialog was denied, or the keychain is locked with nobody to ask (`error.reason` is `key_not_read`; nothing is lost, so run the command again and allow it), for every command but `auth key`. At a terminal the command waits while the dialog is open; without one it waits 60 seconds and is exit 3 (`key_not_read`): do not run it again at once, since each run raises another dialog; answer it, or run `walgreens auth key` at the screen. `WALGREENS_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none |
+| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or the key was not given at a terminal: its dialog was denied there, or the keychain is locked; nothing is lost, so run the command again and allow it. While the dialog is open the command waits |
 | 2 | usage |
-| 3 | sign-in needed. Also `auth key` without the key (`error.reason` is `key_not_read`: a denied dialog, `--no-dialog` when one is needed, `--wait` ran out), `profiles leftovers --no-dialog` when a dialog is needed, its `--wait` run out, and any read of the key without a terminal past its wait |
+| 3 | sign-in needed. Also the vault's key not given with nobody to answer: a read without a terminal that waited 60 seconds for its dialog (`WALGREENS_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none; do not run it again at once, since each run raises another dialog: answer it, or run `walgreens auth key` at the screen), `profiles leftovers` with `--no-dialog` or `--wait`, and `auth key` whenever it did not get the key |
 | 4 | not found |
 | 5 | Walgreens failed or answered nothing clear; the keychain is out of reach (`error.reason` is `keychain_unreachable`: the process outlived its login session, or runs with another HOME); or another walgreens held the session lock for too long. After that last one `auth logout` has deleted the session: run it again to finish |
 | 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
 
-A key that was not given is exit 1 from every command but `auth key`, and exit 3
-from `auth key` (cli-common's `auth key` contract, DESIGN.md §1.4). A script that
-must tell "allow the keychain's dialog" from "sign in again" reads
-`error.reason`: `key_not_read` is the dialog, whatever the exit code.
+A key that was not given has `error.reason` `key_not_read`, whatever the exit
+code: exit 1 at a terminal, exit 3 without one past its wait, and exit 3 from
+`auth key` always (cli-common's `auth key` contract, DESIGN.md §1.4). A script
+that must tell "allow the keychain's dialog" from "sign in again" reads
+`error.reason`.
 
 `records export --ndjson` that fails before its stream begins prints the error
 line, then its `--json` error document (`{"error": {code, message, reason?,

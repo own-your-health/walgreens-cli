@@ -160,17 +160,17 @@ fn auth_reset_needs_no_config() {
         .assert()
         .success();
     let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
-    // cli-common's `auth reset` (0.3.0): `entries_removed`, and the counts
-    // walgreens names, `sessions_removed` (it was `removed`) and the Chrome
-    // profiles.
+    // cli-common's `auth reset` (0.3.0): `entries_removed`, and `removed`
+    // too, the field of the releases before, deprecated and kept for this
+    // version; the Chrome profiles' count as before.
     assert_eq!(
-        (&v["schema"], &v["sessions_removed"], &v["entries_removed"]),
-        (&"auth-reset/v1".into(), &0.into(), &0.into()),
+        (&v["schema"], &v["entries_removed"]),
+        (&"auth-reset/v1".into(), &0.into()),
         "{v}"
     );
+    assert_eq!(v["removed"], v["entries_removed"], "{v}");
     assert_eq!(v["browser_profiles_removed"], 0, "{v}");
     assert_eq!(v["ended_at_provider"], false, "{v}");
-    assert!(v.get("removed").is_none(), "{v}");
 }
 
 #[test]
