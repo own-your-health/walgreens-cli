@@ -45,6 +45,7 @@ impl World {
     fn cmd(&self) -> Command {
         let mut c = support_bin::command();
         c.env("WALGREENS_KEYCHAIN_SERVICE", "piekstra.walgreens.hermetic-tests")
+            .env("WALGREENS_TEST_KEYS", "1")
             .env("XDG_CONFIG_HOME", &self.config)
             .env("WALGREENS_TEST_ROOT", &self.mock.root)
             .env("HOME", self.config.join("home"))

@@ -104,8 +104,10 @@ pub enum AuthCmd {
     /// (auth-logout/v1).
     Logout,
     /// Remove every stored session, the vault's key from the keychain, and
-    /// every kept Chrome profile, whichever --config they are of
-    /// (auth-reset/v1). A Chrome profile it cannot remove is exit 1 after the
+    /// every kept Chrome profile, whichever --config they are of: the family's
+    /// auth-reset/v1, with `entries_removed`, `browser_profiles_removed`,
+    /// `also`, `ended_at_provider` and `entries_of_no_profile`, and `removed`
+    /// (deprecated). A Chrome profile it cannot remove is exit 1 after the
     /// vault is cleared. Asks first; without a terminal it needs --force
     /// (exit 6).
     Reset {
@@ -113,6 +115,12 @@ pub enum AuthCmd {
         #[arg(long)]
         force: bool,
     },
+    /// Read the vault's key from the keychain past every cache and say whether
+    /// macOS had to ask (auth-key/v1). The first command to run after an
+    /// install or an update, at the screen, choosing Always Allow. Exit 3
+    /// (`key_not_read`) when the key was not given, or `--no-dialog` finds that
+    /// the next read would ask.
+    Key(pk_cli_auth::key::KeyArgs),
 }
 
 #[derive(Args, Debug)]

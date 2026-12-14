@@ -60,8 +60,10 @@ only the reads the site's own pages send, with the values they send.
 ## Tests are offline, always
 
 `cargo test` and `make verify` reach no Walgreens host, no keychain and no
-browser. `WALGREENS_KEYCHAIN_SERVICE` makes the vault a test one with its
-key in a file. `WALGREENS_TEST_ROOT` points the site at the mock in
+browser. `WALGREENS_KEYCHAIN_SERVICE` makes the vault a test one, with its
+key in a file when `WALGREENS_TEST_KEYS` is set too, in a build with the
+feature `test-keys` (`make test` and `make lint` build with it; no release
+does). `WALGREENS_TEST_ROOT` points the site at the mock in
 `tests/support`, on 127.0.0.1, whose `/__test/browser-sign-in` stands in for
 the person's browser. Nothing a test runs opens a window or a dialog.
 

@@ -38,12 +38,19 @@ Report a vulnerability privately through GitHub's "Report a vulnerability"
   the config has, and `--remove` deletes it after asking.
 - A keychain dialog that is denied stops `auth login` before
   Walgreens is asked or a window opens, with nothing changed.
-  While it is open, the command waits.
+  While it is open, the command waits at a terminal; without one it waits
+  60 seconds and ends with exit 3 (`key_not_read`), nothing changed.
 - Walgreens is not told of a removal: the session ends there by itself.
 - A cookie value never goes on a command line or into a log. No error
   quotes an answer's body.
 - The config file (`0600`) holds the profile names and their storage names: no secret, no email,
   no record.
+  The first storage name written to it leaves a copy of the file as it was
+  beside it, `config.json.before-storage-names` (`0600` too), for going back to
+  a release before; it holds the same kind of content.
+- A release build keeps the vault's key only in the keychain. The tests' key in a
+  file (`WALGREENS_TEST_KEYS`) is in a build with the feature `test-keys` alone, which
+  no release has: `make smoke` checks that the binary does not hold the variable.
 
 ## What walgreens never does
 
