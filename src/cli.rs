@@ -104,8 +104,10 @@ pub enum AuthCmd {
     /// (auth-logout/v1).
     Logout,
     /// Remove every stored session, the vault's key from the keychain, and
-    /// every kept Chrome profile, whichever --config they are of
-    /// (auth-reset/v1). A Chrome profile it cannot remove is exit 1 after the
+    /// every kept Chrome profile, whichever --config they are of: the family's
+    /// auth-reset/v1, with `entries_removed`, `browser_profiles_removed`,
+    /// `also`, `ended_at_provider` and `entries_of_no_profile`, and `removed`
+    /// (deprecated). A Chrome profile it cannot remove is exit 1 after the
     /// vault is cleared. Asks first; without a terminal it needs --force
     /// (exit 6).
     Reset {

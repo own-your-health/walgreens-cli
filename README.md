@@ -84,7 +84,7 @@ gh release download --repo own-your-health/walgreens-cli --pattern "walgreens-$t
 Or from source, at a tag:
 
 ```sh
-cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.2.0 --locked
+cargo install --git https://github.com/own-your-health/walgreens-cli --tag v0.3.0 --locked
 ```
 
 `walgreens self-update` moves to the newest release.
@@ -145,6 +145,7 @@ Family members whose prescriptions the account manages are not read.
 | 4 | not found |
 | 5 | Walgreens failed or answered nothing clear; the keychain is out of reach (`error.reason` is `keychain_unreachable`: the process outlived its login session, or runs with another HOME); or another walgreens held the session lock for too long. After that last one `auth logout` has deleted the session: run it again to finish |
 | 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
+| 130 | a sign-in interrupted with Ctrl-C |
 
 A key that was not given has `error.reason` `key_not_read`, whatever the exit
 code: exit 1 at a terminal, exit 3 without one past its wait, and exit 3 from
@@ -155,7 +156,6 @@ that must tell "allow the keychain's dialog" from "sign in again" reads
 `records export --ndjson` that fails before its stream begins prints the error
 line, then its `--json` error document (`{"error": {code, message, reason?,
 remedy?}}`) as the last line of stderr, so medrec reads why; stdout stays empty.
-| 130 | a sign-in interrupted with Ctrl-C |
 
 ## Profiles
 
@@ -179,7 +179,25 @@ profile walgreens keeps, for every `--config`: they share one vault.
 
 ### Upgrading
 
-Nothing to do for sign-ins: the profiles you have keep their names,
+From 0.2 to 0.3 (cli-common v0.57.0), nothing to do for sign-ins. Scripts change
+where they relied on one of these:
+
+- `auth reset` is cli-common's `auth-reset/v1`, the family's shared document: it
+  counts what went as `entries_removed`, gives `browser_profiles_removed` as
+  before, `also` with the kept Chrome profiles, `ended_at_provider: false` and,
+  where the names read without a dialog, `entries_of_no_profile`. `removed`, the
+  same count as `entries_removed`, is still there and deprecated: it goes at the
+  next minor version.
+- New: `auth key` reads the vault's key past every cache and says whether macOS
+  asked (auth-key/v1). Run it once at the screen after an install or an update.
+- A command that nobody watches no longer waits for ever for the keychain:
+  without a terminal it ends after 60 seconds with exit 3 (`key_not_read`).
+- A missing, unknown or malformed `--profile` has a reason in the JSON error.
+- Going back to 0.2: the first `profiles add` or `rename` keeps the config as it
+  was, in `config.json.before-storage-names`; put that file in the place of
+  `config.json`.
+
+From 0.1 to 0.2, nothing to do for sign-ins: the profiles you have keep their names,
 sessions and Chrome profiles and settings. Scripts change where they relied on one of these:
 
 - `WALGREENS_PROFILE` is not read. Pass `--profile`.
