@@ -16,7 +16,8 @@
 //! then be set, and its key is a keychain item of that service. In a build with
 //! the feature `test-keys` alone, which no release has, [`TEST_KEYS_ENV`] puts
 //! the key in a file beside the vault instead (`TestFileKeys`). No variable
-//! moves the key of an installed `walgreens` into a file. No test reads or writes the keychain.
+//! moves the key of an installed `walgreens` into a file. No test reads or
+//! writes the keychain.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
