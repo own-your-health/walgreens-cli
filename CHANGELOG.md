@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.0
+
+On cli-common v0.57.0 and medical-common v0.6.21 (from v0.56.0 and v0.6.17).
+
+- **Breaking: `auth reset` is cli-common's.** `auth-reset/v1` counts what went as
+  `entries_removed`, and as `sessions_removed`; `removed` is gone.
+  `browser_profiles_removed` stays, and `also` names the kept Chrome profiles
+  with their count. It also gives `ended_at_provider: false` and, where the names
+  read without a dialog, `entries_of_no_profile`. A Chrome profile that stays (its
+  Chrome is open) is exit 1 after the rest went, naming it, as before.
+- **A command that nobody watches no longer waits for ever for the keychain.**
+  Without a terminal it ends after 60 seconds with exit 3 (`key_not_read`). Do not
+  run it again at once, since each run raises another dialog: answer the dialog,
+  or run `walgreens auth key` at the screen and choose Always Allow.
+  `WALGREENS_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none.
+- **A missing, unknown or malformed `--profile` has a reason in the JSON error**:
+  `profile_required`, `profile_unknown`, `profile_invalid`. Exit 2, as before.
+- **Going back**: the first `profiles add` or `rename` of this release keeps the
+  config as it was, in `config.json.before-storage-names`. To return to 0.2.0,
+  install it and put that file in the place of `config.json`. Profiles added since
+  are not in it.
+- New: `auth key` reads the vault's key past every cache and says whether macOS
+  asked (auth-key/v1). Run it once at the screen after an install or an update.
+- New: `records export --ndjson` that fails before its stream begins ends stderr
+  with its `--json` error document, so medrec reads its reason. The stream, and
+  stdout, are as before; `--ndjson --json` is still refused.
+- `WALGREENS_KEYCHAIN_SERVICE` no longer puts the vault's key in a file: in a
+  release build that service's key is a keychain item. The tests' key file is in a
+  build with the feature `test-keys` alone (`WALGREENS_TEST_KEYS`).
+
 ## 0.2.0
 
 - **Breaking: every command that uses a sign-in names its profile with

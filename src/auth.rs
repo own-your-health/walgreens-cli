@@ -416,54 +416,14 @@ fn remove_leftover_from(
 
 // ----------------------------------------------------------------- reset
 
-/// What `auth reset` asks. One vault serves every `--config`, so it names
-/// how many sessions no profile of this one has, when the vault can be
-/// listed without a keychain dialog; its key is often why one resets it.
-fn reset_question(store: &LoginStore, load: impl FnOnce() -> Result<Profiles, CliError>) -> String {
-    let quietly = LeftoversArgs {
-        no_dialog: true,
-        ..Default::default()
-    };
-    let others = load().and_then(|profiles| {
-        let mut found = Leftovers::new(BIN, &profiles)?;
-        store.leftovers(&quietly, &mut found)?;
-        Ok(found.list().leftovers.iter().map(|l| l.entries).sum::<usize>())
-    });
-    let others = match others {
-        Ok(0) | Err(_) => String::new(),
-        Ok(1) => ", 1 of them of no profile in this config".into(),
-        Ok(n) => format!(", {n} of them of no profile in this config"),
-    };
-    format!(
-        "Remove every stored session in {BIN}'s vault{others}, the vault's key from the keychain, and every kept \
-         Chrome profile? Every --config shares them. Walgreens is not told. Each profile signs in again after"
-    )
-}
-
-/// `auth reset`: every stored session, the vault's key, and every kept Chrome
-/// profile, each of which holds a session too, whichever `--config` they are
-/// of. A partial reset prints only its error.
-pub fn reset(
-    force: bool,
-    interactive: bool,
-    json: bool,
-    quiet: bool,
-    load: impl FnOnce() -> Result<Profiles, CliError>,
-) -> Result<(), CliError> {
-    pk_cli_core::confirm::require_confirmable(force, interactive, "remove every --config's stored sessions")?;
-    let store = LoginStore::open()?;
-    if !force {
-        pk_cli_core::confirm::confirm(force, &reset_question(&store, load))?;
-    }
-    let removed = store.clear()?;
-    let kept = crate::signin::browser_profiles().map_err(|e| {
-        e.with_note(format_args!(
-            "{removed} stored session(s) and the vault's key were removed, and no kept Chrome profile was"
-        ))
-    })?;
+/// `auth reset`'s part beside the vault (`pk_cli_auth::reset::Reset::also_as`):
+/// every kept Chrome profile, each of which holds a session too, whichever
+/// `--config` it is of. How many went; one that stays (its Chrome is open) is
+/// an error naming it, after the others went.
+pub fn forget_kept_browser_profiles(quiet: bool) -> Result<usize, CliError> {
     let mut browsers = 0;
     let mut left = Vec::new();
-    for storage in kept {
+    for storage in crate::signin::browser_profiles()? {
         match crate::signin::forget_browser_profile(&storage) {
             Ok(true) => browsers += 1,
             Ok(false) => {}
@@ -477,22 +437,12 @@ pub fn reset(
     }
     if !left.is_empty() {
         return Err(CliError::Other(format!(
-            "removed {removed} stored session(s), the vault's key and {browsers} Chrome profile(s), but the Chrome \
-             profile of {} is still on disk",
+            "{browsers} Chrome profile(s) went, but that of {} is still on disk",
             left.join(", ")
         ))
         .with_remedy(format!("quit its Chrome and run `{BIN} auth reset` again")));
     }
-    if json {
-        output::json(&json!({
-            "schema": "auth-reset/v1",
-            "removed": removed,
-            "browser_profiles_removed": browsers,
-        }));
-    } else if !quiet {
-        eprintln!("removed {removed} stored session(s), the vault's key and {browsers} Chrome profile(s)");
-    }
-    Ok(())
+    Ok(browsers)
 }
 
 // ------------------------------------------------------------------- api
@@ -639,34 +589,6 @@ mod tests {
     fn stored(name: &str) -> StoredProfile {
         let profiles: Profiles = serde_json::from_str(&format!(r#"{{"{name}":{{}}}}"#)).unwrap();
         profiles.stored(&ProfileName::parse(name).unwrap()).unwrap()
-    }
-
-    /// One vault serves every `--config`: the question says so, with how many
-    /// sessions are of no profile here. Counting them asks the person nothing:
-    /// with a keychain that would show a dialog, the number is left out.
-    #[test]
-    fn a_reset_says_what_it_takes_from_other_configs() {
-        let dir = temp_dir("reset");
-        let keys = Arc::new(MemoryKeys::new());
-        let open = || LoginStore::with_vault(Vault::new(keys.clone(), dir.join("vault")));
-        let profiles = |names: &str| -> Profiles { serde_json::from_str(names).unwrap() };
-        for name in ["adult1", "adult2"] {
-            open().put(&stored(name), &dummy_session()).unwrap();
-        }
-        let both = profiles(r#"{"adult1":{},"adult2":{}}"#);
-        let asked = reset_question(&open(), || Ok(both));
-        assert!(!asked.contains("of them"), "{asked}");
-        let one = || Ok(profiles(r#"{"adult1":{}}"#));
-        let asked = reset_question(&open(), one);
-        assert!(asked.contains("vault, 1 of them of no profile"), "{asked}");
-
-        keys.refuse(Refusal::Denied);
-        let reads = keys.reads();
-        let asked = reset_question(&open(), one);
-        assert!(!asked.contains("of them"), "{asked}");
-        assert!(asked.contains("Every --config shares them"), "{asked}");
-        assert_eq!(keys.reads(), reads, "a dialog");
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// `auth status` of an entry that does not read: it is there, and not signed

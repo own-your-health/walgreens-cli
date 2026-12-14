@@ -38,6 +38,7 @@ fn configured() -> std::path::PathBuf {
 fn cb_in(config: std::path::PathBuf) -> Command {
     let mut cmd = support_bin::command();
     cmd.env("WALGREENS_KEYCHAIN_SERVICE", "piekstra.walgreens.hermetic-tests")
+        .env("WALGREENS_TEST_KEYS", "1")
         .env("XDG_CONFIG_HOME", config)
         // No test reaches walgreens.com: a read that got past its checks would hit
         // this closed port.
@@ -159,11 +160,17 @@ fn auth_reset_needs_no_config() {
         .assert()
         .success();
     let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    // cli-common's `auth reset` (0.3.0): `entries_removed`, and the counts
+    // walgreens names, `sessions_removed` (it was `removed`) and the Chrome
+    // profiles.
     assert_eq!(
-        (&v["schema"], &v["removed"]),
-        (&"auth-reset/v1".into(), &0.into()),
+        (&v["schema"], &v["sessions_removed"], &v["entries_removed"]),
+        (&"auth-reset/v1".into(), &0.into(), &0.into()),
         "{v}"
     );
+    assert_eq!(v["browser_profiles_removed"], 0, "{v}");
+    assert_eq!(v["ended_at_provider"], false, "{v}");
+    assert!(v.get("removed").is_none(), "{v}");
 }
 
 #[test]
@@ -288,4 +295,35 @@ fn config_show_holds_no_secret() {
     let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
     assert_eq!(v["schema"], "config/v1");
     assert!(v["profiles"]["home"].is_object());
+}
+
+/// `auth key` reads the vault's key and says what came of it, with no profile:
+/// none yet is `absent`, exit 0.
+#[test]
+fn auth_key_says_what_the_keychain_did() {
+    let out = cb().args(["auth", "key", "--json"]).assert().success();
+    let v: Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    assert_eq!(
+        (&v["schema"], &v["outcome"]),
+        (&"auth-key/v1".into(), &"absent".into()),
+        "{v}"
+    );
+    cb().args(["auth", "key", "--profile", "home"]).assert().code(2);
+}
+
+/// An export that fails before its stream begins ends stderr with its `--json`
+/// error document, for medrec to read its reason; stdout stays empty.
+#[test]
+fn an_export_that_fails_before_its_header_ends_stderr_with_its_error_document() {
+    let out = cb()
+        .args(["records", "export", "--profile", "home", "--patient", "w1", "--ndjson"])
+        .assert()
+        .code(3);
+    let output = out.get_output();
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let last = stderr.lines().last().unwrap();
+    let v: Value = serde_json::from_str(last).unwrap_or_else(|_| panic!("{stderr}"));
+    assert_eq!(v["error"]["code"], "auth", "{v}");
+    assert!(stderr.lines().next().unwrap().starts_with("error: "), "{stderr}");
 }

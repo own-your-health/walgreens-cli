@@ -18,10 +18,11 @@ release:
 	@$(SIGN)
 
 test:
-	$(CARGO) test
+	$(CARGO) test --features test-keys
 
 lint:
-	$(CARGO) clippy --all-targets -- -D warnings
+	$(CARGO) clippy --all-targets --features test-keys -- -D warnings
+	$(CARGO) clippy -- -D warnings
 
 fmt:
 	$(CARGO) fmt
@@ -55,6 +56,7 @@ SMOKE_CONFIG := $(CURDIR)/target/smoke-config
 HERMETIC := WALGREENS_KEYCHAIN_SERVICE=piekstra.walgreens.hermetic-tests XDG_CONFIG_HOME=$(SMOKE_CONFIG) \
 	WALGREENS_TEST_ROOT=http://127.0.0.1:9/ HOME=$(CURDIR)/target/smoke-home
 smoke: build
+	@! grep -aq WALGREENS_TEST_KEYS target/debug/$(BIN)
 	@./target/debug/$(BIN) --version >/dev/null
 	@./target/debug/$(BIN) info >/dev/null
 	@./target/debug/$(BIN) completions bash >/dev/null

@@ -126,6 +126,7 @@ Family members whose prescriptions the account manages are not read.
 
 | Command | |
 |---|---|
+| `auth key` | read the vault's key past every cache and say whether macOS asked (auth-key/v1); no profile. Run it once at the screen after an install or an update and choose "Always Allow"; `--no-dialog` then checks, exit 0 when the next read raises no dialog, exit 3 when it would |
 | `auth login\|status\|logout\|reset` | the session, kept in an encrypted vault whose key is in the keychain |
 | `profiles list\|add\|rename\|remove\|leftovers` | one profile per Walgreens account (profile-list/v1, profile-change/v1, profile-leftovers/v1, profile-leftover-removed/v1) |
 | `patients list` | the account holder (patient-list/v1) |
@@ -138,12 +139,21 @@ Family members whose prescriptions the account manages are not read.
 | Exit code | When |
 | --- | --- |
 | 0 | ok |
-| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or the key was not given: its dialog was denied, or the keychain is locked with nobody to ask (`error.reason` is `key_not_read`; nothing is lost, so run the command again and allow it). While the dialog is open the command waits |
+| 1 | a local failure: Chrome would not start or quit, or the Chrome profile is busy or broken. From the keychain: the vault's key is lost (`walgreens auth reset`), what is stored does not read (`walgreens auth logout`), or the key was not given: its dialog was denied, or the keychain is locked with nobody to ask (`error.reason` is `key_not_read`; nothing is lost, so run the command again and allow it), for every command but `auth key`. At a terminal the command waits while the dialog is open; without one it waits 60 seconds and is exit 3 (`key_not_read`): do not run it again at once, since each run raises another dialog; answer it, or run `walgreens auth key` at the screen. `WALGREENS_KEYCHAIN_WAIT` sets another wait in seconds, `0` for none |
 | 2 | usage |
-| 3 | sign-in needed. Also `profiles leftovers --no-dialog` when a dialog is needed, and when its `--wait` ran out (`error.reason` is `key_not_read`) |
+| 3 | sign-in needed. Also `auth key` without the key (`error.reason` is `key_not_read`: a denied dialog, `--no-dialog` when one is needed, `--wait` ran out), `profiles leftovers --no-dialog` when a dialog is needed, its `--wait` run out, and any read of the key without a terminal past its wait |
 | 4 | not found |
 | 5 | Walgreens failed or answered nothing clear; the keychain is out of reach (`error.reason` is `keychain_unreachable`: the process outlived its login session, or runs with another HOME); or another walgreens held the session lock for too long. After that last one `auth logout` has deleted the session: run it again to finish |
 | 6 | a destructive command (`auth reset`, `profiles remove`, `profiles leftovers --remove`) without a terminal to ask on and without `--force` |
+
+A key that was not given is exit 1 from every command but `auth key`, and exit 3
+from `auth key` (cli-common's `auth key` contract, DESIGN.md §1.4). A script that
+must tell "allow the keychain's dialog" from "sign in again" reads
+`error.reason`: `key_not_read` is the dialog, whatever the exit code.
+
+`records export --ndjson` that fails before its stream begins prints the error
+line, then its `--json` error document (`{"error": {code, message, reason?,
+remedy?}}`) as the last line of stderr, so medrec reads why; stdout stays empty.
 | 130 | a sign-in interrupted with Ctrl-C |
 
 ## Profiles
